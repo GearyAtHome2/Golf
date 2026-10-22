@@ -40,12 +40,18 @@ android {
             minifyEnabled false
         }
     }
+    // ── Release builds ────────────────────────────────────────────────────────
+    // Play Store requires an AAB, not an APK.
+    //   ./gradlew :android:bundleRelease
+    //   → android/build/outputs/bundle/release/android-release.aab
+    // The assembleRelease task (APK) is for local sideloading only.
+    // ──────────────────────────────────────────────────────────────────────────
     defaultConfig {
         applicationId "com.gearygolf.golf"
-        minSdk 21
+        minSdk 24
         targetSdk 36
-        versionCode 20
-        versionName "1.0"
+        versionCode 28
+        versionName "28 - budgie walk building height fix"
 
         // Read secrets from android/key.properties (gitignored — never commit that file).
         def keyProps = new Properties()
