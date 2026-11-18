@@ -1,5 +1,6 @@
 package com.gearygolf.golf.ball;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector3;
 import com.gearygolf.golf.terrain.Terrain;
@@ -28,8 +29,14 @@ public class BallPhysics {
     // Bounce / landing constants
     private static final float VERTICAL_STOP_THRESHOLD = 0.20f;    // m/s — kill vertical bounce below this to prevent micro-bouncing
     private static final float SOFTNESS_ABSORPTION_FACTOR = 0.2f;  // fraction of restitution lost per unit terrain softness
-    private static final float MIN_RESTITUTION = 0.15f;            // minimum bounce coefficient — ball always retains some vertical energy
-    private static final float SPIN_TRANSFER_RATIO = 0.50f;        // fraction of grip impulse applied to ball velocity (rest goes into spin)
+    private static final float MIN_RESTITUTION = 0.85f;            // minimum bounce coefficient — ball always retains some vertical energy
+    // Fraction of grip impulse applied to tangential velocity (coupled to spin kill).
+    // Low value → spin is preserved through early bounces; later bounces convert that
+    // retained spin to backward velocity, allowing full reversal on landing.
+    // Sand/mud are further suppressed via the stickinessInverse scale.
+    // Exaggerated low value — user will tune upward once rollback is confirmed working.
+    private static final float SPIN_BRAKE_RATIO = 0.75f;      // how much backspin brakes tangential velocity on bounce (high = more grab)
+    private static final float SPIN_CONSUME_RATIO = 0.42f;     // how much spin is consumed on bounce (low = spin preserved for rolling)
     private static final float FRICTION_SOFTNESS_BOOST = 0.3f;     // extra grip per unit softness — soft terrain bites more on landing
     // Grip scaler: 10 m/s impact * 0.012 = 0.12 grip, then clamped to [MIN, MAX]
     private static final float NORMAL_GRIP_SCALER = 0.012f;
@@ -38,6 +45,13 @@ public class BallPhysics {
     // Tangential energy retained after bounce: lerped from MAX (hard) to MIN (soft) by terrain softness
     private static final float MAX_ENERGY_RETAINED = 0.99f;
     private static final float MIN_ENERGY_RETAINED = 0.85f;
+    // Friction impulse cap: limits grip to friction × absVDotN × scale (Coulomb: impulse ≤ μN).
+    // Applied universally — prevents a high-spin shallow ball from instantly reversing on first bounce.
+    private static final float GRIP_LIMIT_SCALE = 1.2f;
+    // Pitch-mark grip scale: calibrated so GREEN (soft=0.275, rr=0.02) gives ~0.85× pitchMarkBase,
+    // matching legacy feel. Sand/mud are naturally suppressed by their high rollingResistance
+    // via the 1/(1+rr) stickiness term — no hardcoded softness thresholds needed.
+    private static final float PITCH_MARK_SCALE = 3.15f;
 
     public static Vector3 getGravityForce(float gravity) {
         return outGravity.set(0, gravity, 0);
@@ -133,10 +147,25 @@ public class BallPhysics {
         return false;
     }
 
+    // Low-speed friction boost: at very low speeds grass blades and surface micro-texture resist
+    // the last tiny motion far more than sustained rolling — modelling the kinetic→static friction
+    // transition. Without this, the ball finds a terminal-velocity creep on gentle slopes instead
+    // of stopping decisively. Boost ramps linearly from 1× at LOW_SPEED_THRESHOLD to MAX at ~0.
+    private static final float LOW_SPEED_THRESHOLD = 0.25f;  // m/s — below this, boost activates
+    private static final float LOW_SPEED_BOOST_MAX = 5.0f;   // friction multiplier at near-zero speed
+
     public static Vector3 getRollingFriction(Vector3 velocity, Vector3 normal, Terrain.TerrainType type, float gravity) {
         float speed = q(velocity.len());
         if (speed < 0.01f) return outFriction.setZero();
-        float frictionMag = (type.kineticFriction * Math.abs(normal.y * gravity)) + (type.rollingResistance * speed);
+        // rollingFriction is the terrain-specific rolling resistance coefficient (separate from kineticFriction,
+        // which governs skid/slip grip in bounce and resolveRollingSpin). Real greens ≈ 0.05 (~0.46 m/s²).
+        float frictionMag = (type.rollingFriction * Math.abs(normal.y * gravity)) + (type.rollingResistance * speed);
+        // Apply low-speed boost so the ball stops decisively rather than creeping at terminal velocity.
+        if (speed < LOW_SPEED_THRESHOLD) {
+            float t = speed / LOW_SPEED_THRESHOLD;  // 0 at standstill → 1 at threshold
+            float boost = MathUtils.lerp(LOW_SPEED_BOOST_MAX, 1.0f, t);
+            frictionMag *= boost;
+        }
         outFriction.set(velocity).nor();
         outFriction.set(q(outFriction.x), q(outFriction.y), q(outFriction.z));
         return outFriction.scl(-frictionMag);
@@ -146,26 +175,71 @@ public class BallPhysics {
         return outSlope.set(gravityForce).sub(temp.set(normal).scl(gravityForce.dot(normal)));
     }
 
-    public static Vector3 calculateBounceWithSpin(Vector3 velocity, Vector3 normal, Vector3 spin, float restitution, float friction, float softness) {
+    /**
+     * @param rollingResistance  terrain.rollingResistance — drives stickiness: high rr (sand, mud) absorbs spin
+     *                           rather than transferring it, and suppresses pitch-mark grip (ball plugs).
+     * @param contactAbsorption  terrain.contactAbsorption — fraction of horizontal energy retained per bounce.
+     *                           1.0 = firm surface; lower = material absorbs horizontal energy on contact
+     *                           (grass drag, sand collapse). Pass 1.0f for non-terrain surfaces.
+     * @param label              log tag prefix, e.g. "FAIRWAY", "WALL", "MONOLITH" — used in logcat filtering.
+     */
+    public static Vector3 calculateBounceWithSpin(Vector3 velocity, Vector3 normal, Vector3 spin,
+                                                   float restitution, float friction, float softness,
+                                                   float rollingResistance, float contactAbsorption, String label) {
         float vDotN = velocity.dot(normal);
         float absVDotN = Math.abs(vDotN);
         temp.set(normal).scl(vDotN);
         vTangent.set(velocity).sub(temp);
 
-        resolveVerticalBounce(vNormalBounce, temp, absVDotN, restitution, softness);
-        if (vTangent.len() > 0.05f || spin.len() > 0.05f) {
-            resolveTangentialBounce(vTangent, spin, normal, absVDotN, friction, softness);
+        float preSpd = velocity.len();
+        float preTanSpd = vTangent.len();
+        float preSpinMag = spin.len();
+        float angleDeg = (preSpd > 0.001f)
+            ? (float)(Math.asin(Math.min(absVDotN / preSpd, 1.0)) * MathUtils.radiansToDegrees)
+            : 0f;
+
+        Gdx.app.log("BOUNCE/" + label, String.format(
+            "PRE  vel=(%.2f,%+.2f,%.2f) spd=%.2f angle=%.1f° | spin=(%.1f,%.1f,%.1f) mag=%.1f",
+            velocity.x, velocity.y, velocity.z, preSpd, angleDeg,
+            spin.x, spin.y, spin.z, preSpinMag));
+        Gdx.app.log("BOUNCE/" + label, String.format(
+            "SURF soft=%.3f rr=%.2f rest=%.3f kf=%.3f | absVDotN=%.2f tanSpd=%.2f",
+            softness, rollingResistance, restitution, friction, absVDotN, preTanSpd));
+
+        resolveVerticalBounce(vNormalBounce, temp, absVDotN, restitution, softness, label);
+        if (preTanSpd > 0.05f || preSpinMag > 0.05f) {
+            resolveTangentialBounce(vTangent, spin, normal, absVDotN, friction, softness, rollingResistance, contactAbsorption, label);
         }
-        return outBounce.set(vTangent).add(vNormalBounce);
+
+        Vector3 result = outBounce.set(vTangent).add(vNormalBounce);
+        Gdx.app.log("BOUNCE/" + label, String.format(
+            "POST vel=(%.2f,%+.2f,%.2f) spd=%.2f | spin=(%.1f,%.1f,%.1f) mag=%.1f | tanΔ=%+.2f spinΔ=%+.1f",
+            result.x, result.y, result.z, result.len(),
+            spin.x, spin.y, spin.z, spin.len(),
+            vTangent.len() - preTanSpd, spin.len() - preSpinMag));
+        return result;
     }
 
-    private static void resolveVerticalBounce(Vector3 outNormal, Vector3 normalVector, float absVDotN, float restitution, float softness) {
-        float finalRestitution = restitution * Math.max(MIN_RESTITUTION, 1.0f - (softness * SOFTNESS_ABSORPTION_FACTOR));
-        if (absVDotN * finalRestitution < VERTICAL_STOP_THRESHOLD) outNormal.setZero();
+    private static void resolveVerticalBounce(Vector3 outNormal, Vector3 normalVector, float absVDotN,
+                                               float restitution, float softness, String label) {
+        float softnessAbsorb = softness * SOFTNESS_ABSORPTION_FACTOR;
+        float restitutionMult = Math.max(MIN_RESTITUTION, 1.0f - softnessAbsorb);
+        float finalRestitution = restitution * restitutionMult;
+        float outVY = absVDotN * finalRestitution;
+        boolean suppressed = outVY < VERTICAL_STOP_THRESHOLD;
+        Gdx.app.log("BOUNCE/" + label, String.format(
+            "VERT rawRest=%.3f softAbsorb=%.3f → restMult=%.3f finalRest=%.3f outVY=%.3f%s",
+            restitution, softnessAbsorb, restitutionMult, finalRestitution, outVY,
+            suppressed ? " [SUPPRESSED — under threshold]" : " [bouncing]"));
+        if (suppressed) outNormal.setZero();
         else outNormal.set(normalVector).scl(-finalRestitution);
     }
 
-    private static void resolveTangentialBounce(Vector3 tangent, Vector3 spin, Vector3 normal, float absVDotN, float friction, float softness) {
+    private static void resolveTangentialBounce(Vector3 tangent, Vector3 spin, Vector3 normal,
+                                                 float absVDotN, float friction, float softness,
+                                                 float rollingResistance, float contactAbsorption, String label) {
+        float preBounceSpinMag = spin.len();
+        float preBounceVel = tangent.len();
         Vector3 tanDir = temp.set(tangent).nor();
         tanDir.set(q(tanDir.x), q(tanDir.y), q(tanDir.z));
         if (tangent.len() < 0.01f && spin.len() > 0.1f) {
@@ -175,32 +249,113 @@ public class BallPhysics {
 
         Vector3 sideDir = temp2.set(normal).crs(tanDir).nor();
         sideDir.set(q(sideDir.x), q(sideDir.y), q(sideDir.z));
-        float surfaceVel = q(tangent.len()) - (spin.dot(sideDir) * BALL_RADIUS);
-        float pitchMarkGrip = (softness > 0.05f && softness < 0.5f) ? (absVDotN / 18f) * 0.85f * MathUtils.clamp(Math.abs(surfaceVel) / 10f, 0.2f, 1.0f) : 0;
+        float tanLen = q(tangent.len()); // capture before any modification
+        float surfaceVel = tanLen - (spin.dot(sideDir) * BALL_RADIUS);
+
+        // Stickiness: high rr surfaces (sand rr=12, mud rr=16) cause the ball to plug —
+        // spin is absorbed rather than transferred, and pitch-mark grab is suppressed.
+        // Green (rr=0.02) → 0.980, Fairway (rr=0.12) → 0.893, Sand (rr=12) → 0.077, Mud (rr=16) → 0.059
+        float stickinessInverse = 1.0f / (1.0f + rollingResistance);
+
+        // Pitch-mark grip: turf deformation grabs the ball on soft surfaces.
+        // Scaled by softness (how much the surface deforms) and stickinessInverse (thick/sticky
+        // surfaces plug the ball instead of grabbing it — no hardcoded softness threshold needed).
+        // Calibrated so GREEN gives ~0.85× pitchMarkBase, matching prior feel.
+        float pitchMarkBase = Math.min(absVDotN / 18f, 1.0f) * MathUtils.clamp(Math.abs(surfaceVel) / 10f, 0.2f, 1.0f);
+        float pitchMarkGrip = pitchMarkBase * softness * stickinessInverse * PITCH_MARK_SCALE;
 
         float normalGrip = MathUtils.clamp(absVDotN * NORMAL_GRIP_SCALER * MathUtils.lerp(0.35f, 1.0f, softness), NORMAL_GRIP_MIN, NORMAL_GRIP_MAX);
-        float gripImpulse = surfaceVel * (friction + (softness * FRICTION_SOFTNESS_BOOST) + pitchMarkGrip) * normalGrip;
+        float effectiveFriction = friction + (softness * FRICTION_SOFTNESS_BOOST) + pitchMarkGrip;
+        float gripImpulse = surfaceVel * effectiveFriction * normalGrip;
 
-        tangent.mulAdd(tanDir, -gripImpulse * SPIN_TRANSFER_RATIO);
-        spin.mulAdd(sideDir, gripImpulse / BALL_RADIUS);
+        // Decoupled spin interactions:
+        // effectiveSpinBrake  — how hard backspin grabs and slows the tangential velocity on bounce
+        // effectiveSpinConsume — how much spin is consumed in the process (kept low to preserve backspin for rolling)
+        // Both are suppressed on sticky surfaces (sand/mud) via stickinessInverse.
+        float effectiveSpinBrake   = SPIN_BRAKE_RATIO   * stickinessInverse;
+        float effectiveSpinConsume = SPIN_CONSUME_RATIO * stickinessInverse;
 
-        float energyRetention = MathUtils.lerp(MAX_ENERGY_RETAINED, MIN_ENERGY_RETAINED, softness);
+        // Coulomb cap: friction impulse ≤ μ × normal_impulse. Prevents high-spin shallow shots
+        // from grabbing too hard — the normal force (proportional to absVDotN) limits grip.
+        float gripLimit = effectiveFriction * absVDotN * GRIP_LIMIT_SCALE;
+
+        float gripImpulseRaw = gripImpulse;
+        boolean coulombCapped = gripImpulse > gripLimit;
+        gripImpulse = Math.min(gripImpulse, gripLimit);
+
+        float preSpinMag = spin.len();
+        tangent.mulAdd(tanDir, -gripImpulse * effectiveSpinBrake);    // spin brakes ball strongly
+        spin.mulAdd(sideDir, gripImpulse * effectiveSpinConsume / BALL_RADIUS); // but consumes little spin
+
+        float energyRetention = MathUtils.lerp(MAX_ENERGY_RETAINED, MIN_ENERGY_RETAINED, softness) * contactAbsorption;
+        // Spin is additionally killed on sticky surfaces: ball sinks in and spin is eaten.
+        // Green: 0.932, Fairway: 0.894, Sand: 0.067, Mud: 0.051
+        float spinRetention = energyRetention * stickinessInverse;
+
+        String capNote = coulombCapped ? " [COULOMB-CAP]" : "";
+        Gdx.app.log("BOUNCE/" + label, String.format(
+            "TAN  surfVel=%+.2f stickInv=%.3f | pitchBase=%.3f pitchGrip=%.3f | effFric=%.3f normalGrip=%.3f",
+            surfaceVel, stickinessInverse, pitchMarkBase, pitchMarkGrip, effectiveFriction, normalGrip));
+        Gdx.app.log("BOUNCE/" + label, String.format(
+            "TAN  gripRaw=%.3f coulombLim=%.3f → used=%.3f%s | spinBrake=%.3f spinConsume=%.3f tanRet=%.3f spinRet=%.3f preSpinMag=%.1f",
+            gripImpulseRaw, gripLimit, gripImpulse, capNote,
+            effectiveSpinBrake, effectiveSpinConsume, energyRetention, spinRetention, preSpinMag));
+
         tangent.scl(energyRetention);
-        spin.scl(energyRetention);
+        spin.scl(spinRetention);
     }
 
     public static void resolveRollingSpin(Vector3 velocity, Vector3 spin, Vector3 normal, Terrain.TerrainType type, float delta) {
-        float speed = q(velocity.len());
-        if (speed < 0.01f) {
-            spin.scl(1.0f - (10.0f * delta));
+        // --- Contact-point slip ---
+        // v_contact = v_tan + ω × (-normal·R) = v_tan - (spin × normal)·R
+        // (normal component of velocity cancels at contact, so use full velocity here)
+        //
+        // temp  = spin × normal
+        temp.set(spin).crs(normal);
+        // slip vector (scalar components to avoid aliasing temp/temp2)
+        float slipX = velocity.x - temp.x * BALL_RADIUS;
+        float slipY = velocity.y - temp.y * BALL_RADIUS;
+        float slipZ = velocity.z - temp.z * BALL_RADIUS;
+        // Remove normal component from slip so we only act tangentially
+        float slipDotN = slipX * normal.x + slipY * normal.y + slipZ * normal.z;
+        slipX -= slipDotN * normal.x;
+        slipY -= slipDotN * normal.y;
+        slipZ -= slipDotN * normal.z;
+        float slipLen = q((float) Math.sqrt(slipX * slipX + slipY * slipY + slipZ * slipZ));
+
+        if (slipLen < 0.001f) {
+            // Pure rolling: no slip to correct. Spin decay is handled in Ball.java alongside
+            // getRollingFriction so both velocity and spin always decay together.
             return;
         }
-        temp.set(normal).crs(velocity).nor();
-        temp.set(q(temp.x), q(temp.y), q(temp.z));
-        Vector3 spinDiff = temp2.set(temp).scl(speed / 0.2f).sub(spin);
-        temp.set(spinDiff).scl(MathUtils.clamp(8.0f * type.kineticFriction * delta, 0f, 1f));
-        spin.add(temp);
-        if (q(spinDiff.len()) > 0.1f) velocity.scl(MathUtils.clamp(1.0f - (q(temp.len()) * 0.005f), 0.8f, 1.0f));
+
+        // Friction rate: how strongly the surface corrects the slip per frame
+        float frictionRate = MathUtils.clamp(type.kineticFriction * 8.0f * delta, 0f, 1f);
+
+        // "Dynamo" model: spin drives velocity strongly but is barely consumed doing so.
+        // velocityCoupling — how hard spin pushes the ball (high = strong reversal force)
+        // spinDecayFraction — what fraction of the normal angular correction actually eats the spin
+        //                     (near-zero = spin acts like a flywheel, persists through rolling)
+        float velocityCoupling = 1.98f;  // how hard spin drives velocity; raise for snappier backspin kick
+        float spinDecayFraction = 2.43f; // how fast spin is consumed during rolling; tune upward to stop sooner
+
+        float preVelLen = q(velocity.len());
+        float preSpinMag = q(spin.len());
+
+        velocity.x -= slipX * frictionRate * velocityCoupling;
+        velocity.y -= slipY * frictionRate * velocityCoupling;
+        velocity.z -= slipZ * frictionRate * velocityCoupling;
+
+        // Angular correction: normal × slip drives spin toward pure rolling, but only at spinDecayFraction rate
+        temp.set(normal.x, normal.y, normal.z);
+        temp2.set(slipX, slipY, slipZ);
+        temp.crs(temp2); // normal × slip
+        spin.mulAdd(temp, frictionRate * spinDecayFraction / BALL_RADIUS);
+
+        Gdx.app.log("ROLL/" + type.name(), String.format(
+            "slip=%.3f frRate=%.4f | velΔ=%+.3f spinΔ=%+.2f | vel=%.3f spin=%.2f",
+            slipLen, frictionRate, q(velocity.len()) - preVelLen, q(spin.len()) - preSpinMag,
+            q(velocity.len()), q(spin.len())));
     }
 
     public static boolean handleMonolithCollision(Vector3 pos, Vector3 vel, Vector3 spin, Vector3 mPos, float mW, float mH, float mD, float mRot) {
@@ -216,7 +371,11 @@ public class BallPhysics {
             temp2.set(q(temp2.x), q(temp2.y), q(temp2.z));
             if (temp2.len() < 0.01f) temp2.set(vel).rotate(Vector3.Y, -mRot).scl(-1).nor();
             if (mRot != 0) temp2.rotate(Vector3.Y, mRot);
-            vel.set(calculateBounceWithSpin(vel, temp2, spin, 0.45f, 0.3f, 0.05f));
+            // Top surface — getBuildingTopY() + handleTerrainPhysics() owns this contact.
+            if (temp2.y > 0.9f) return false;
+            if (vel.dot(temp2) < 0) {
+                vel.set(calculateBounceWithSpin(vel, temp2, spin, 0.45f, 0.3f, 0.05f, 0f, 1.0f, "MONOLITH"));
+            }
             pos.add(temp.set(temp2).scl(BALL_RADIUS - q((float) Math.sqrt(distSq)) + 0.01f));
             return true;
         }
@@ -236,7 +395,7 @@ public class BallPhysics {
         if (vel.dot(temp) >= 0) return false; // Already separating
 
         float overlap = combinedRadius - q((float) Math.sqrt(dx * dx + dz * dz));
-        vel.set(calculateBounceWithSpin(vel, temp, spin, 0.28f, 0.15f, 0.0f));
+        vel.set(calculateBounceWithSpin(vel, temp, spin, 0.28f, 0.15f, 0.0f, 0f, 1.0f, "FLAGPOLE"));
         pos.add(temp.scl(overlap + 0.01f));
         return true;
     }

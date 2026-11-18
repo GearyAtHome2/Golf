@@ -24,7 +24,8 @@ public class Ball {
 
     public static final float BALL_RADIUS = 0.15f;
     private static final float GRAVITY = -9.81f;
-    private static final float AIR_DRAG_COEFF = 0.0048f;
+    private static final float AIR_DRAG_COEFF = 0.0042f;      // reduced from 0.0048 — base drag offset; see SPIN_DRAG_COEFF
+    private static final float SPIN_DRAG_COEFF = 0.0003f;     // spin thickens the boundary layer, raising effective drag coefficient
     private static final float LIFT_COEFF = 8.0f;
     private static final float SIDE_COEFF = 5.0f;
     private static final float STOP_SPEED = 0.15f;
@@ -39,7 +40,8 @@ public class Ball {
     private static final float FIXED_STEP = 1f / 240f;
     /** F-032: Speed-dependent spin decay multiplier. Lower = spin survives longer into flight.
      *  Revert to 0.00008f to restore original behaviour. */
-    private static final float SPIN_DECAY_SPEED_SENSITIVITY = 0.00004f;
+    private static final float SPIN_DECAY_SPEED_SENSITIVITY = 0.000045f;
+    private static final float SPIN_SELF_DECAY_COEFF = 0.0002f;  // aerodynamic braking on spin — high spin decays faster, selectively penalising stingers
     private static final float SPIN_BASE_DECAY = 0.03f;
     private static final float SPIN_LOG_INTERVAL = 0.1f;
 
@@ -90,7 +92,33 @@ public class Ball {
     private int spinLogShotId = 0;
     private float spinLogElapsed = 0f;
     private float spinLogTimer = 0f;
+    private float stopDiagTimer = 0f;  // throttles STOP_DIAG logs to 0.5s intervals
     private final Vector3 spinLogLaunchPos = new Vector3();
+
+    // Micro-undulation: slowly-varying friction boost that lets the ball settle on gentle slopes.
+    // Activates only after ONSET seconds of sustained slow rolling — normal roll-outs are unaffected.
+    private static final float UNDULATION_ONSET_S        = 4.0f;   // seconds of rolling before boost can activate
+    private static final float UNDULATION_SPEED_THRESHOLD = 0.8f;  // m/s — only applies when rolling slowly
+    private static final float UNDULATION_AMPLITUDE      = 0.8f;   // peak extra rf multiplier (80% boost at max)
+    private static final float UNDULATION_FREQ           = 0.6f;   // rad/s — period ≈ 10.5s (slow, terrain-like)
+    private float rollingTimeSeconds = 0f;
+    private float undulationPhase    = 0f;
+
+    // ROLLOUT logging — single filterable tag for bounce/roll diagnostics
+    private int rolloutBounceCount = 0;
+    private final Vector3 rolloutLandPos = new Vector3();
+    private static final float ROLLOUT_LOG_INTERVAL = 0.5f;
+
+    // Trajectory state (launch data used for apex/land calculations)
+    private float flightLaunchSpeed = 0f;
+    private float flightLaunchSpinMag = 0f;
+    private final Vector3 flightLaunchPos = new Vector3();
+    private float flightPrevVY = 0f;
+    private boolean flightApexLogged = false;
+    private float flightApexHDist = 0f;
+    private float flightApexHeight = 0f;
+    private float flightApexSpinFrac = 0f;
+    private float flightTime = 0f;
 
     public Ball(Vector3 startPosition, ParticleManager particleManager, GameConfig config, long seed) {
         this.renderer = new BallRenderer(BALL_RADIUS);
@@ -105,7 +133,7 @@ public class Ball {
         this.initialSeed = seed;
         this.random = new Random(seed);
         this.physicsRandom = new Random(seed);
-        renderer.updateVisuals(position, state);
+        renderer.updateVisuals(position, state, new Vector3(), false);
     }
 
     public void update(float delta, Terrain terrain, Vector3 baseWind) {
@@ -142,7 +170,7 @@ public class Ball {
         PhysicsProfiler.endSection("PhysicsSubstepsTotal");
 
         PhysicsProfiler.startSection("VisualSync");
-        renderer.updateVisuals(position, state);
+        renderer.updateVisuals(position, state, spin, isInitialFlight);
         lastFramePosition.set(position);
         PhysicsProfiler.endSection("VisualSync");
     }
@@ -257,6 +285,16 @@ public class Ball {
             BallPhysics.applyWaterPhysics(position, velocity, spin, waterLevel, delta);
         }
 
+        float buildingTopY = getBuildingTopY(terrain);
+        if (!Float.isNaN(buildingTopY)) {
+            float bTopH = buildingTopY + BALL_RADIUS;
+            if ((state == State.ROLLING && position.y <= bTopH + 0.05f) || position.y < bTopH) {
+                handleTerrainPhysics(delta, terrain, bTopH);
+                position.add(tempV1.set(velocity).scl(delta));
+                return;
+            }
+        }
+
         float terrainHeight = q(terrain.getHeightAt(position.x, position.z) + BALL_RADIUS / 3f);
         if ((state == State.ROLLING && position.y <= terrainHeight + 0.05f) || (position.y < terrainHeight)) {
             handleTerrainPhysics(delta, terrain, terrainHeight);
@@ -266,12 +304,23 @@ public class Ball {
             Vector3 windAtHeight = BallPhysics.getWindAtHeight(baseWind, position.y);
             velocity.add(tempV1.setZero()
                     .add(BallPhysics.getGravityForce(GRAVITY))
-                    .add(BallPhysics.getAirDrag(velocity, windAtHeight, AIR_DRAG_COEFF))
+                    .add(BallPhysics.getAirDrag(velocity, windAtHeight, AIR_DRAG_COEFF * (1f + SPIN_DRAG_COEFF * q(spin.len()))))
                     .add(BallPhysics.getMagnusForce(velocity, windAtHeight, spin, LIFT_COEFF, SIDE_COEFF))
                     .scl(delta));
 
             if (!handleAirCollisions(terrain)) applyAirMovement(delta, terrain);
-            if (q(velocity.len()) > 0.1f) spin.scl(Math.max(0f, q(1.0f - ((SPIN_BASE_DECAY + (velocity.len2() * SPIN_DECAY_SPEED_SENSITIVITY)) * delta))));
+            if (q(velocity.len()) > 0.1f) spin.scl(Math.max(0f, q(1.0f - ((SPIN_BASE_DECAY + (velocity.len2() * SPIN_DECAY_SPEED_SENSITIVITY) + (q(spin.len()) * SPIN_SELF_DECAY_COEFF)) * delta))));
+
+            // Trajectory logging: track flight time and detect apex (vy sign change + → −)
+            flightTime += delta;
+            if (!flightApexLogged && flightPrevVY > 0f && velocity.y <= 0f) {
+                flightApexLogged = true;
+                flightApexHDist = Vector2.dst(position.x, position.z, flightLaunchPos.x, flightLaunchPos.z);
+                flightApexHeight = position.y - flightLaunchPos.y;
+                flightApexSpinFrac = (flightLaunchSpinMag > 0.01f) ? spin.len() / flightLaunchSpinMag : 0f;
+            }
+            flightPrevVY = velocity.y;
+
             if (spinLoggingEnabled) {
                 spinLogElapsed += delta;
                 spinLogTimer += delta;
@@ -307,7 +356,7 @@ public class Ball {
                         Gdx.app.log("BOUNCE", String.format(
                                 "wallBounce pos=(%.2f,%.2f,%.2f) normal=(%.2f,%.2f,%.2f) impactDot=%.3f pendingBounceImpact=%.3f state=%s",
                                 position.x, position.y, position.z, n.x, n.y, n.z, impactDot, pendingBounceImpact, state));
-                        velocity.set(BallPhysics.calculateBounceWithSpin(velocity, tempV2, spin, BOUNCE_RESTITUTION, 0.4f, 0f));
+                        velocity.set(BallPhysics.calculateBounceWithSpin(velocity, tempV2, spin, BOUNCE_RESTITUTION, 0.4f, 0f, 0f, 1.0f, "WALL"));
                         // Push position horizontally to clear wall geometry
                         vNormal.set(n.x, 0, n.z).nor();
                         vNormal.set(q(vNormal.x), 0f, q(vNormal.z));
@@ -352,17 +401,28 @@ public class Ball {
             if (tempV1.len() < 0.1f) position.y = terrainHeight;
             else {
                 position.add(tempV1.scl(0.4f));
-                velocity.set(BallPhysics.calculateBounceWithSpin(velocity, tempV1, spin, 0.3f, type.kineticFriction, type.softness));
+                velocity.set(BallPhysics.calculateBounceWithSpin(velocity, tempV1, spin, 0.3f, type.kineticFriction, type.softness, type.rollingResistance, type.contactAbsorption, type.name() + "_CLIFF"));
                 particleManager.spawnRatingBurst(position, Color.BROWN, 2, 0.5f);
             }
             return;
         }
 
-        if (state == State.ROLLING && velocity.dot(normal) > 1.5f) { state = State.AIR; return; }
+        if (state == State.ROLLING && velocity.dot(normal) > 1.5f) {
+            Gdx.app.log("PUTT", String.format("s=%d ROLLING→AIR vDotN=%.3f spd=%.3f", physicsStepCount, velocity.dot(normal), velocity.len()));
+            state = State.AIR; return;
+        }
         if (position.y < terrainHeight && !BallPhysics.isWallCollision(normal, 45f)) position.y = terrainHeight;
 
         if (state == State.AIR && velocity.dot(normal) < -MIN_BOUNCE_VY) {
             pendingBounceImpact = -velocity.dot(normal); // capture before velocity is changed
+            // Trajectory landing log — always active, fires once on first landing
+            if (flightApexLogged) {
+                float totalHDist = Vector2.dst(position.x, position.z, flightLaunchPos.x, flightLaunchPos.z);
+                float apexFraction = (totalHDist > 0.5f) ? flightApexHDist / totalHDist : 0f;
+                float hSpeed = (float) Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+                float landingAngleDeg = (float)(Math.atan2(Math.abs(velocity.y), hSpeed) * MathUtils.radiansToDegrees);
+                float spinRetention = (flightLaunchSpinMag > 0.01f) ? spin.len() / flightLaunchSpinMag : 0f;
+            }
             if (spinLoggingEnabled) {
                 float hDist = Vector2.dst(position.x, position.z, spinLogLaunchPos.x, spinLogLaunchPos.z);
                 Gdx.app.log("SPIN_LOG", String.format(
@@ -380,23 +440,124 @@ public class Ball {
             }
             if (isInitialFlight) particleManager.spawnRatingBurst(position, renderer.getActiveTrailColor(), switch (shotRating) { case PERFECTION -> 8; case SUPER -> 5; case GREAT -> 3; default -> 1; }, 1.2f);
             isInitialFlight = false;
-            velocity.set(BallPhysics.calculateBounceWithSpin(velocity, normal, spin, type.restitution, type.kineticFriction, type.softness));
+            float preBounceSpd = velocity.len();
+            float preBounceSpinMag = spin.len();
+            float preBounceHSpd = (float) Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+            float landAngleDeg = (preBounceHSpd > 0.01f)
+                    ? (float)(Math.atan2(Math.abs(velocity.y), preBounceHSpd) * MathUtils.radiansToDegrees) : 90f;
+            velocity.set(BallPhysics.calculateBounceWithSpin(velocity, normal, spin, type.restitution, type.kineticFriction, type.softness, type.rollingResistance, type.contactAbsorption, type.name()));
+            rolloutBounceCount++;
+            if (rolloutBounceCount == 1) rolloutLandPos.set(position);
+            float rolloutTotalDist = Vector2.dst(position.x, position.z, flightLaunchPos.x, flightLaunchPos.z);
+            Gdx.app.log("ROLLOUT", String.format("BOUNCE#%d  terrain=%-9s  angle=%4.1f°  land_spd=%5.1f→%5.1f  spin=%5.1f→%5.1f  dist=%5.1f",
+                    rolloutBounceCount, type.name(), landAngleDeg,
+                    preBounceSpd, velocity.len(), preBounceSpinMag, spin.len(), rolloutTotalDist));
             state = State.CONTACT;
             lastInteraction = Interaction.TERRAIN;
         } else {
+            boolean wasNotRolling = (state != State.ROLLING);
             state = State.ROLLING;
+            if (wasNotRolling) { rollingTimeSeconds = 0f; undulationPhase = 0f; }
+            rollingTimeSeconds += delta;
             vTangent.set(velocity).sub(tempV1.set(normal).scl(velocity.dot(normal)));
+            if (wasNotRolling) {
+                float hSpd = vTangent.len();
+                float spinSurfaceSpd = spin.len() * BALL_RADIUS;
+                // (spin × normal) gives the contact-point surface velocity direction.
+                // Dot with forward direction: positive = contact moves forward = BACKSPIN (braking).
+                // Negative = contact moves backward = TOPSPIN (pushing).
+                tempV1.set(spin).crs(normal);
+                float contactFwdDot = (hSpd > 0.01f) ? tempV1.dot(vTangent) / hSpd : 0f;
+            }
+            float preRollSpd = vTangent.len();
+            float preRollSpin = spin.len();
             BallPhysics.resolveRollingSpin(vTangent, spin, normal, type, delta);
+            float postSpinSpd = vTangent.len();
             vTangent.add(BallPhysics.getSlopeForce(BallPhysics.getGravityForce(GRAVITY), normal).scl(delta));
             if (!insideHoleArea) {
                 vTangent.add(BallPhysics.getRollingFriction(vTangent, normal, type, GRAVITY).scl(delta));
+                // Decay spin in sync with the rolling friction applied to velocity.
+                // Without this, velocity slows but spin doesn't, creating a motor effect
+                // that halves effective green friction for topspin putts.
+                float rrSM = q(spin.len());
+                if (rrSM > 0.0001f) {
+                    float rrA = (type.kineticFriction * Math.abs(normal.y * GRAVITY)) + (type.rollingResistance * q(vTangent.len()));
+                    spin.scl(Math.max(0f, rrSM - (rrA / BALL_RADIUS) * delta) / rrSM);
+                }
+
+                // Micro-undulation: after ONSET seconds of sustained slow rolling, apply a slowly
+                // oscillating friction boost modelling real-world terrain micro-undulations.
+                // This allows the ball to settle on gentle slopes without raising base rolling friction.
+                // Excluded on GREEN (putting) and near the hole (already guarded by !insideHoleArea).
+                if (type != Terrain.TerrainType.GREEN && rollingTimeSeconds > UNDULATION_ONSET_S) {
+                    float undulSpeed = q(vTangent.len());
+                    if (undulSpeed < UNDULATION_SPEED_THRESHOLD) {
+                        undulationPhase += UNDULATION_FREQ * delta;
+                        // Ramp in over 2s after onset so the boost doesn't snap on abruptly
+                        float rampIn    = Math.min((rollingTimeSeconds - UNDULATION_ONSET_S) / 2.0f, 1.0f);
+                        // Boost peaks at UNDULATION_AMPLITUDE, troughs at 0 (sin maps [-1,1] → [0,1])
+                        float boost     = UNDULATION_AMPLITUDE * ((MathUtils.sin(undulationPhase) + 1f) / 2f) * rampIn;
+                        float extraDv   = type.rollingFriction * boost * Math.abs(normal.y * GRAVITY) * delta;
+                        if (extraDv >= undulSpeed) {
+                            vTangent.setZero(); // friction exceeds remaining speed — full stop
+                        } else if (undulSpeed > 0.001f) {
+                            vTangent.mulAdd(tempV1.set(vTangent).nor().scl(-1f), extraDv);
+                        }
+                    }
+                }
             }
             velocity.set(vTangent);
+            if (wasNotRolling || physicsStepCount % 120 == 0) {
+                com.badlogic.gdx.math.Vector3 spinCrossN = new com.badlogic.gdx.math.Vector3(spin).crs(normal);
+                float slipSpd = new com.badlogic.gdx.math.Vector3(vTangent).sub(spinCrossN.scl(BALL_RADIUS)).len();
+                float hDist = com.badlogic.gdx.math.Vector2.dst(position.x, position.z, flightLaunchPos.x, flightLaunchPos.z);
+                Gdx.app.log("PUTT", String.format(
+                    "s=%d %s spd=%.3f spin=%.2f slip=%.4f dist=%.1f %s",
+                    physicsStepCount, wasNotRolling ? "FIRST" : "roll",
+                    vTangent.len(), spin.len(), slipSpd, hDist, type.name()));
+                float rollDist = Vector2.dst(position.x, position.z, rolloutLandPos.x, rolloutLandPos.z);
+                if (wasNotRolling) {
+                    Gdx.app.log("ROLLOUT", String.format("ROLL    terrain=%-9s  spd=%5.2f  spin=%5.1f  dist=%5.1f  roll=%4.1f",
+                            type.name(), vTangent.len(), spin.len(), hDist, rollDist));
+                } else {
+                    Gdx.app.log("ROLLOUT", String.format("ROLLING terrain=%-9s  spd=%5.2f  spin=%5.1f  dist=%5.1f  roll=%4.1f",
+                            type.name(), vTangent.len(), spin.len(), hDist, rollDist));
+                }
+            }
         }
 
         float slopeMag = q(BallPhysics.getSlopeForce(BallPhysics.getGravityForce(GRAVITY), normal).len());
-        if (!insideHoleArea && q(velocity.len()) < STOP_SPEED && slopeMag < (type.kineticFriction * Math.abs(normal.y * GRAVITY) * type.staticMultiplier)) {
+        float velMagNow = q(velocity.len());
+
+        // Diagnostic: log every 0.5s when ball is visually still but not entering STATIONARY.
+        if (velMagNow < STOP_SPEED * 4f) {
+            stopDiagTimer -= FIXED_STEP;
+            if (stopDiagTimer <= 0f) {
+                stopDiagTimer = 0.5f;
+                float staticFrictionThreshold = type.kineticFriction * Math.abs(normal.y * GRAVITY) * type.staticMultiplier;
+                boolean velGate   = velMagNow < STOP_SPEED;
+                boolean forceGate = slopeMag  < staticFrictionThreshold;
+                Gdx.app.log("STOP_DIAG", String.format(
+                    "vel=%.4f(<%s%.3f) slope=%.4f(<%s%.4f staticFric) hole=%b terrain=%s normal=(%.3f,%.3f,%.3f)",
+                    velMagNow,   velGate   ? "✓" : "✗", STOP_SPEED,
+                    slopeMag,    forceGate ? "✓" : "✗", staticFrictionThreshold,
+                    insideHoleArea, type.name(),
+                    normal.x, normal.y, normal.z));
+            }
+        } else {
+            stopDiagTimer = 0f;
+        }
+
+        // STATIONARY gate: velocity is negligible AND slope force is below static friction.
+        // The spin check that was here previously was removed — it blocked STATIONARY when spin
+        // was non-zero (e.g. ball momentarily at rest mid-slope), causing the ball to get stuck.
+        // The slope/static-friction gate correctly handles whether the ball should roll on.
+        if (!insideHoleArea && velMagNow < STOP_SPEED && slopeMag < (type.kineticFriction * Math.abs(normal.y * GRAVITY) * type.staticMultiplier)) {
             velocity.setZero(); spin.setZero(); state = State.STATIONARY; lastStationaryPosition.set(position);
+            float rolloutFinalDist = Vector2.dst(position.x, position.z, flightLaunchPos.x, flightLaunchPos.z);
+            float rolloutRollDist  = Vector2.dst(position.x, position.z, rolloutLandPos.x, rolloutLandPos.z);
+            Gdx.app.log("ROLLOUT", String.format("STOP    terrain=%-9s  total=%5.1f  roll=%4.1f",
+                    type.name(), rolloutFinalDist, rolloutRollDist));
             Gdx.app.log("DET", String.format("L REST   s=%04d %-5s p=%08x,%08x,%08x (%.3f,%.3f,%.3f)",
                     physicsStepCount, type.name(),
                     Float.floatToRawIntBits(position.x), Float.floatToRawIntBits(position.y), Float.floatToRawIntBits(position.z),
@@ -405,7 +566,6 @@ public class Ball {
     }
 
     private void handleTreeCollisions(Terrain terrain, float delta) {
-        if (hitCooldown > 0) return;
         for (Tree tree : terrain.getTreesAt(position.x, position.z)) {
             if (tree.checkTrunkCollision(position, BALL_RADIUS)) {
                 float preImpactSpeed = velocity.len();
@@ -445,16 +605,29 @@ public class Ball {
     }
 
     private void handleMonolithCollisions(Terrain terrain) {
-        if (hitCooldown > 0) return;
         for (Monolith m : terrain.getMonolithsAt(position.x, position.z)) {
             float preImpactSpeed = velocity.len();
-            if (BallPhysics.handleMonolithCollision(position, velocity, spin, m.getPosition(), m.getWidth(), m.getHeight(), m.getDepth(), m.getRotationY())) {
+            if (BallPhysics.handleMonolithCollision(position, velocity, spin,
+                    m.getPosition(), m.getWidth(), m.getHeight(), m.getDepth(), m.getRotationY())) {
                 pendingBounceImpact = preImpactSpeed;
                 hitCooldown = 0.05f; lastInteraction = Interaction.STONE_OBJECT; isGoodShot = false;
                 particleManager.spawnRatingBurst(position, Color.GRAY, 5, 1.1f);
                 break;
             }
         }
+    }
+
+    private float getBuildingTopY(Terrain terrain) {
+        for (Monolith m : terrain.getMonolithsAt(position.x, position.z)) {
+            float topWorldY = m.getPosition().y + m.getHeight();
+            float dx = position.x - m.getPosition().x;
+            float dz = position.z - m.getPosition().z;
+            float rot = m.getRotationY();
+            float localX = rot != 0 ? dx * MathUtils.cosDeg(-rot) - dz * MathUtils.sinDeg(-rot) : dx;
+            float localZ = rot != 0 ? dx * MathUtils.sinDeg(-rot) + dz * MathUtils.cosDeg(-rot) : dz;
+            if (Math.abs(localX) <= m.getWidth() / 2f && Math.abs(localZ) <= m.getDepth() / 2f) return topWorldY;
+        }
+        return Float.NaN;
     }
 
     public void hit(Vector3 shootDir, float power, float loft, float powerMult, MinigameResult.Rating rating) {
@@ -469,6 +642,13 @@ public class Ball {
         renderer.setShotRatingColor(rating);
         particleManager.spawnRatingBurst(position, renderer.getActiveTrailColor(), switch (rating) { case PERFECTION -> 15; case SUPER -> 10; case GREAT -> 5; default -> 2; }, (power / 50f) * 2.0f);
         velocity.set(shootDir).scl(power * powerMult);
+        // Trajectory logging reset (spin not yet set — captured in snapshotShotStart)
+        flightLaunchSpeed = velocity.len();
+        flightLaunchSpinMag = 0f;
+        flightLaunchPos.set(position);
+        flightPrevVY = velocity.y;
+        flightApexLogged = false;
+        flightTime = 0f;
         state = State.AIR;
         position.y += 0.05f;
         hitCooldown = 0.1f;
@@ -478,6 +658,10 @@ public class Ball {
         Gdx.app.log("DET", String.format("L SHOT_START p=%08x,%08x,%08x v=%08x,%08x,%08x",
                 Float.floatToRawIntBits(position.x), Float.floatToRawIntBits(position.y), Float.floatToRawIntBits(position.z),
                 Float.floatToRawIntBits(velocity.x), Float.floatToRawIntBits(velocity.y), Float.floatToRawIntBits(velocity.z)));
+        rolloutBounceCount = 0;
+        rolloutLandPos.set(position);
+        rollingTimeSeconds = 0f;
+        undulationPhase    = 0f;
         if (spinLoggingEnabled) {
             spinLogShotId++;
             spinLogElapsed = 0f;
@@ -500,6 +684,9 @@ public class Ball {
         shotSnapVelocity.set(velocity);
         shotSnapSpin.set(spin);
         hasShotSnapshot = true;
+        flightLaunchSpinMag = spin.len();
+        Gdx.app.log("ROLLOUT", String.format("LAUNCH  spd=%5.1f  spin=%5.1f",
+                velocity.len(), spin.len()));
     }
 
     /** Reset to the snapshotted shot start and re-enter flight. No-op if no shot has been fired yet. */
@@ -543,7 +730,7 @@ public class Ball {
         this.position.set(lastShotPosition);
         this.lastStationaryPosition.set(lastShotPosition);
         velocity.setZero(); spin.setZero(); this.state = State.STATIONARY;
-        renderer.updateVisuals(position, state);
+        renderer.updateVisuals(position, state, new Vector3(), false);
     }
 
     public boolean isInWater(Terrain terrain) {
