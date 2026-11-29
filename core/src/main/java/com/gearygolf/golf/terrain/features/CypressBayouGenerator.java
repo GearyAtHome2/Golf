@@ -66,10 +66,6 @@ public class CypressBayouGenerator {
      */
     private static final float WIDTH_VAR = 0.25f;
     /**
-     * Max lateral offset of the bezier midpoint (in cells).
-     */
-    private static final float CURVE_SWING = 80f;
-    /**
      * Bezier approximation resolution (higher = more accurate path-distance).
      */
     private static final int BEZIER_STEPS = 64;
@@ -79,9 +75,24 @@ public class CypressBayouGenerator {
     private final Random rng;
     private final float[] waveAngles, waveFreqs, waveAmps, waveOffsets;
     /**
-     * Grid cells that fall inside a water gap — trees must not spawn here.
+     * Corridor exclusion cells — trees are suppressed here so at most one
+     * deliberate obstacle tree appears on the straight tee-to-green line.
+     * Also used for any water-gap exclusion if that feature is re-enabled.
      */
     private final Set<Long> gapCells = new HashSet<>();
+
+    /**
+     * Grid coordinates of the forced obstacle tree for par-3 holes.
+     * Set to -1 when not applicable (par 4/5, or no valid ROUGH cell found).
+     */
+    private int obstructionTreeX = -1;
+    private int obstructionTreeZ = -1;
+
+    /**
+     * Sign of the fairway curve: +1 = curves toward positive X, -1 = negative X.
+     * Used by ClassicGenerator to bias pin placement toward the obstructed side.
+     */
+    private float curveSign = 1f;
 
     /**
      * Packed (x, z) key used for gapCells lookup.
@@ -93,6 +104,10 @@ public class CypressBayouGenerator {
     public Set<Long> getGapCells() {
         return gapCells;
     }
+
+    public int getObstructionTreeX() { return obstructionTreeX; }
+    public int getObstructionTreeZ() { return obstructionTreeZ; }
+    public float getCurveSign()      { return curveSign; }
 
     public CypressBayouGenerator(LevelData data, Random rng,
                                  float[] waveAngles, float[] waveFreqs,
@@ -134,13 +149,18 @@ public class CypressBayouGenerator {
         // Green grid position
         float cx = gX, cz = gZ;
 
-        // Perpendicular offset for the control point — creates the dogleg curve
+        // Perpendicular offset for the control point — creates the dogleg curve.
+        // Swing is derived from a fixed angular range (15–25°) so the bend feels
+        // consistent regardless of hole length.  For a quadratic bezier the tangent
+        // angle at the tee satisfies tan(θ) = 2·swing / len, so:
+        //   swing = len · tan(θ) / 2
         float len = (float) Math.sqrt((cx - ax) * (cx - ax) + (cz - az) * (cz - az));
         float px = -(cz - az) / len;  // unit perpendicular
         float pz = (cx - ax) / len;
-        // Guarantee a minimum bend of 50% CURVE_SWING for a visible dogleg
-        float sign = rng.nextBoolean() ? 1f : -1f;
-        float swing = sign * (0.5f + rng.nextFloat() * 0.5f) * CURVE_SWING;
+        float minSwing = len * (float) (Math.tan(Math.toRadians(15)) / 2);  // 15°
+        float maxSwing = len * (float) (Math.tan(Math.toRadians(25)) / 2);  // 25°
+        curveSign = rng.nextBoolean() ? 1f : -1f;
+        float swing = curveSign * (minSwing + rng.nextFloat() * (maxSwing - minSwing));
         float bx = (ax + cx) / 2f + px * swing;
         float bz = (az + cz) / 2f + pz * swing;
 
@@ -203,6 +223,73 @@ public class CypressBayouGenerator {
                 } else {
                     heights[x][z] = water + ROUGH_H + noise;
                     map[x][z] = Terrain.TerrainType.ROUGH;
+                }
+            }
+        }
+
+        // ── Corridor exclusion + obstruction tree (par-3 only) ────────────────
+        // The obstruction tree goes on the ROUGH cell that is closest to the
+        // straight tee-to-green line within the 90–150 yard approach zone — the
+        // inner edge of the bent fairway.  Its foliage (radius 7.2 cells) reaches
+        // across the direct shot corridor naturally without altering any terrain.
+        // Random trees are suppressed along the first ~65% of the bezier arc.
+        obstructionTreeX = -1;
+        obstructionTreeZ = -1;
+        gapCells.clear();
+
+        if (data.getPar() == 3) {
+            // ── Find bezier sample at the target arc-length from the tee ────
+            float maxObstrArc = Math.min(150f, len * 0.60f);
+            float targetArc   = 90f + rng.nextFloat() * (maxObstrArc - 90f);
+            float cumArc = 0f;
+            int   obstrSample = BEZIER_STEPS / 2;
+            for (int i = 1; i <= BEZIER_STEPS; i++) {
+                float dax = sampleX[i] - sampleX[i - 1];
+                float daz = sampleZ[i] - sampleZ[i - 1];
+                cumArc += (float) Math.sqrt(dax * dax + daz * daz);
+                if (cumArc >= targetArc) { obstrSample = i; break; }
+            }
+            // ── Corridor exclusion: suppress random trees near the bezier ───
+            // Cover the approach arc (tee-side ~65% of the bezier) within a
+            // 20-cell radius so random trees stay out of the approach corridor.
+            final float CORRIDOR_HW_SQ = 20f * 20f;
+            int approachLimit = Math.min(BEZIER_STEPS, obstrSample + BEZIER_STEPS / 10);
+            for (int x = 0; x < SX; x++) {
+                for (int z = 0; z < SZ; z++) {
+                    float bestD2 = Float.MAX_VALUE;
+                    for (int i = 0; i <= approachLimit; i++) {
+                        float dx = x - sampleX[i], dz = z - sampleZ[i];
+                        float d2 = dx * dx + dz * dz;
+                        if (d2 < bestD2) bestD2 = d2;
+                    }
+                    if (bestD2 < CORRIDOR_HW_SQ) {
+                        gapCells.add(packCell(x, z));
+                    }
+                }
+            }
+
+            // ── Obstruction tree: innermost ROUGH in the approach zone ──────
+            // Scan the 90–150 yard zone (measured along the straight tee-to-green
+            // axis) for the ROUGH cell that is closest to that straight line.
+            // This is always the inner edge of the bent fairway — the tree's
+            // foliage (radius 7.2 cells) will then reach across the direct shot
+            // corridor without touching the fairway itself.
+            float udx = (cx - ax) / len, udz = (cz - az) / len;
+            float upx = -udz, upz = udx;
+            float bestPerpDist = Float.MAX_VALUE;
+            for (int x = 1; x < SX - 1; x++) {
+                for (int z = 1; z < SZ - 1; z++) {
+                    if (map[x][z] != Terrain.TerrainType.ROUGH
+                            && map[x][z] != Terrain.TerrainType.DEEP_ROUGH) continue;
+                    float relX = x - ax, relZ = z - az;
+                    float along = relX * udx + relZ * udz;
+                    if (along < 90f || along > 150f) continue;
+                    float perpDist = Math.abs(relX * upx + relZ * upz);
+                    if (perpDist < bestPerpDist) {
+                        bestPerpDist = perpDist;
+                        obstructionTreeX = x;
+                        obstructionTreeZ = z;
+                    }
                 }
             }
         }

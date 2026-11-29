@@ -26,6 +26,7 @@ public class ParticleManager {
     private static final float BOUNCE_RESTITUTION = 0.4f;
     private static final float GROUND_FRICTION = 0.8f;
 
+
     private static final Color COLOR_WATER   = new Color(0.85f, 0.92f, 1.0f,  0.6f);
     private static final Color COLOR_GREEN   = new Color(0.2f,  0.8f,  0.2f,  1f);
     private static final Color COLOR_FAIRWAY = new Color(0.1f,  0.6f,  0.1f,  1f);

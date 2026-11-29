@@ -131,9 +131,19 @@ public class FeatureProcessor {
 
     public void generateSegmentedFairway(Terrain.TerrainType[][] map, int gX, int gZ, float fWidth) {
         float breakT = 0.2f - (data.getFairwayCohesion() * 1.5f) + (data.getFairwayWiggle() * 0.2f);
+        // Third phase offset derived from both seeds — varies per map, independent of off1/off2 individually.
+        float off3 = off1 + off2;
         for (int z = 0; z < map[0].length; z++) {
             float zN = z / (float) (map[0].length - 1), bF = 0.015f + (data.getFairwayWiggle() * 0.02f);
-            float cX = MathUtils.lerp(map.length / 2f, (float) gX, zN) + (MathUtils.sin(z * bF + off1) + MathUtils.sin(z * bF * 2.1f + off2) * 0.5f) * ((map.length * 0.05f) + (data.getFairwayWiggle() * map.length * 0.12f));
+            // Three sin terms at irrational-ratio frequencies (1.0 : 2.1 : 1.37).
+            // The 1.0x term alone has period ~345 y, placing its half-period kink at ~173 y intervals —
+            // which consistently lands near the 350 y driver zone.  The 1.37x third term (period ~252 y,
+            // half-period ~126 y) scatters the kink positions differently each seed, breaking the pattern.
+            float cX = MathUtils.lerp(map.length / 2f, (float) gX, zN)
+                    + (MathUtils.sin(z * bF + off1)
+                    +  MathUtils.sin(z * bF * 2.1f  + off2) * 0.5f
+                    +  MathUtils.sin(z * bF * 1.37f + off3) * 0.3f)
+                    * ((map.length * 0.05f) + (data.getFairwayWiggle() * map.length * 0.12f));
             float wN = (MathUtils.sin(z * 0.05f + off2 * 0.5f) + MathUtils.sin(z * 0.09f + off1 * 0.3f) * 0.5f);
             float fW = fWidth * (float) Math.sqrt(1.0f - Math.pow(1.0f - MathUtils.clamp((wN - breakT) * 0.4f, 0, 1), 2));
             if (fW > 1.0f) {
@@ -148,9 +158,14 @@ public class FeatureProcessor {
     public void generateContinuousFairway(Terrain.TerrainType[][] map, int gX, int gZ, float maxW, float minW, float wMult, boolean isIsland, boolean startFull) {
         float wF = (0.015f + rng.nextFloat() * 0.02f) * (40.0f / Math.max(20.0f, maxW));
         float[] ws = new float[map[0].length], cls = new float[map[0].length];
+        float off3c = off1 + off2;
         for (int z = 0; z < map[0].length; z++) {
             float zN = z / (float) (map[0].length - 1), bF = 0.02f + (wMult * 0.03f);
-            float tC = MathUtils.lerp(map.length / 2f, (float) gX, zN) + (MathUtils.sin(z * bF + off1) + MathUtils.sin(z * bF * 2.33f + off2) * 0.5f) * ((map.length * 0.08f) + (wMult * map.length * 0.15f));
+            float tC = MathUtils.lerp(map.length / 2f, (float) gX, zN)
+                    + (MathUtils.sin(z * bF + off1)
+                    +  MathUtils.sin(z * bF * 2.33f + off2) * 0.5f
+                    +  MathUtils.sin(z * bF * 1.37f + off3c) * 0.3f)
+                    * ((map.length * 0.08f) + (wMult * map.length * 0.15f));
             float targetW = MathUtils.lerp(-15f, maxW, ((MathUtils.sin(z * wF + off2) + MathUtils.sin(z * wF * 1.77f + off1) * 0.4f) + 1.2f) / 2.4f);
             float rM = 1.0f;
             if (isIsland) {

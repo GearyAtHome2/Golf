@@ -58,18 +58,26 @@ public class SwingGestureAnalyser {
      */
     private static final float MOVEMENT_THRESHOLD_FRAC = 0.015f;
     /**
-     * Tempo window as a fraction of the expected forward-swing duration.
-     * e.g. 0.10 means ±10% of expectedFwdDurationMs counts as PERFECT.
+     * Base tempo window as a fraction of the expected forward-swing duration.
+     * e.g. 0.10 means ±10% of expectedFwdDurationMs counts as PERFECT at full backswing.
      * A slow swing gives a larger absolute window; a fast swing a smaller one —
      * matching real-golf feel where slow swings are more forgiving.
      * Tightest (Tour Pro) setting for development; loosen per difficulty via
      * {@link #setTempoWindows}.
+     * Scaled up by {@link #backswingTempoScale()} for shorter backswings.
      */
-    private float perfectWindowFraction = 0.10f;
+    private float basePerfectWindowFraction = 0.10f;
     /**
-     * Beyond this fraction of expectedFwdDurationMs, tempo quality drops to zero.
+     * Base outer edge of the graded tempo window at full backswing.
+     * Scaled up by {@link #backswingTempoScale()} for shorter backswings.
      */
-    private float maxWindowFraction = 0.50f;
+    private float baseMaxWindowFraction = 0.50f;
+
+    /**
+     * Minimum backswing norm used as the denominator when scaling tempo windows,
+     * capping forgiveness at 5× (1 / 0.20 = 5).
+     */
+    private static final float MIN_BACKSWING_NORM_FOR_TEMPO = 0.20f;
 
     // ── State ────────────────────────────────────────────────────────────────
     private Phase phase = Phase.IDLE;
@@ -156,8 +164,17 @@ public class SwingGestureAnalyser {
      *                         Suggested: 0.50 (Tour Pro) → 1.20 (Novice).
      */
     public void setTempoWindows(float perfectFraction, float maxFraction) {
-        this.perfectWindowFraction = perfectFraction;
-        this.maxWindowFraction     = maxFraction;
+        this.basePerfectWindowFraction = perfectFraction;
+        this.baseMaxWindowFraction     = maxFraction;
+    }
+
+    /**
+     * Scale factor applied to tempo window fractions for shorter backswings.
+     * A full backswing (norm=1) returns 1.0; a half backswing returns 2.0, etc.
+     * Capped so that very short backswings give at most 5× forgiveness.
+     */
+    private float backswingTempoScale() {
+        return 1.0f / Math.max(MIN_BACKSWING_NORM_FOR_TEMPO, getBackswingNorm());
     }
 
     /**
@@ -305,8 +322,9 @@ public class SwingGestureAnalyser {
             long expectedImpactMs  = forwardStartMs + expectedFwdDurationMs;
             long delta             = impactCapturedMs - expectedImpactMs;
             long absDelta          = Math.abs(delta);
-            long perfectWindowMs = (long)(expectedFwdDurationMs * perfectWindowFraction);
-            long maxWindowMs     = (long)(expectedFwdDurationMs * maxWindowFraction);
+            float tempoScale       = backswingTempoScale();
+            long perfectWindowMs = (long)(expectedFwdDurationMs * basePerfectWindowFraction * tempoScale);
+            long maxWindowMs     = (long)(expectedFwdDurationMs * baseMaxWindowFraction     * tempoScale);
             tempoQuality = absDelta <= perfectWindowMs ? 1f
                          : Math.max(0f, 1f - (float)(absDelta - perfectWindowMs)
                                               / Math.max(1, maxWindowMs - perfectWindowMs));
@@ -324,7 +342,7 @@ public class SwingGestureAnalyser {
                             : pathDegrees < -2f ? "out-to-in" : "straight";
         long actualFwdMs   = impactCapturedMs - forwardStartMs;
         long deltaMs       = actualFwdMs - expectedFwdDurationMs;
-        long perfectWinMs  = (long)(expectedFwdDurationMs * perfectWindowFraction);
+        long perfectWinMs  = (long)(expectedFwdDurationMs * basePerfectWindowFraction * backswingTempoScale());
         Gdx.app.log("SwingDebug", String.format(
             "[IMPACT] contact=%.2f(%s) path=%.1fdeg(%s) speed=%.3fsw/s | fwd=%dms exp=%dms delta=%+dms window=±%dms | tempo=%s(q=%.2f)",
             heelToeNorm, contactLabel, pathDegrees, pathLabel, speedHudPxPerFrame,

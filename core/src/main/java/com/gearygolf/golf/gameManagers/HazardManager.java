@@ -66,6 +66,10 @@ public class HazardManager {
         this.hasCurrentBallBeenHit = hit;
     }
 
+    public boolean isBallHit() {
+        return hasCurrentBallBeenHit;
+    }
+
     public void resetTimer() {
         this.resetTimer = 0f;
     }

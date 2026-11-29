@@ -134,6 +134,21 @@ public class Tree extends TerrainObject {
         foliage.materials.get(0).set(foliageBlend);
     }
 
+    /**
+     * Mirrors this tree across the world X=0 plane. Updates both the physics position and all
+     * render transforms. The current foliage Y is preserved by reading it from the transform matrix
+     * so all foliage variants (sphere, cone, ellipsoid, etc.) are handled without extra state.
+     */
+    public void flipX() {
+        float trunkY   = trunk.transform.val[Matrix4.M13];
+        float foliageY = foliage.transform.val[Matrix4.M13];
+        pos.x = -pos.x;
+        trunk.transform.setToTranslation(pos.x, trunkY, pos.z);
+        trunk.transform.rotate(0, 1, 0, mapRotation);
+        foliage.transform.setToTranslation(pos.x, foliageY, pos.z);
+        foliage.transform.rotate(0, 1, 0, mapRotation);
+    }
+
     public boolean checkTrunkCollision(Vector3 ballPos, float ballRadius) {
         float collisionRadius = tR + ballRadius;
         float distSq = Vector2.dst2(ballPos.x, ballPos.z, pos.x, pos.z);
@@ -192,6 +207,46 @@ public class Tree extends TerrainObject {
         }
 
         return ballPos.dst(pos.x, pos.y + tH + fR / 4f, pos.z) < (fR + ballRadius);
+    }
+
+    @Override
+    public boolean isOccluding(Vector3 cam, Vector3 ball) {
+        return rayHitsTrunk(cam, ball) || rayHitsFoliage(cam, ball);
+    }
+
+    private boolean rayHitsTrunk(Vector3 cam, Vector3 ball) {
+        // Ray vs vertical cylinder: XZ center = pos, radius = tR, Y range [pos.y, pos.y + tH]
+        float dx = ball.x - cam.x, dz = ball.z - cam.z;
+        float fx = cam.x - pos.x, fz = cam.z - pos.z;
+        float a = dx * dx + dz * dz;
+        if (a < 1e-6f) return false; // nearly vertical ray
+        float b = 2 * (fx * dx + fz * dz);
+        float c = fx * fx + fz * fz - tR * tR;
+        float disc = b * b - 4 * a * c;
+        if (disc < 0) return false;
+        float sq = (float) Math.sqrt(disc);
+        float t1 = (-b - sq) / (2 * a), t2 = (-b + sq) / (2 * a);
+        if (t2 < 0 || t1 > 1) return false; // entirely outside segment
+        float tA = Math.max(t1, 0), tB = Math.min(t2, 1);
+        float dy = ball.y - cam.y;
+        float yA = cam.y + tA * dy, yB = cam.y + tB * dy;
+        return Math.max(yA, yB) >= pos.y && Math.min(yA, yB) <= pos.y + tH;
+    }
+
+    private boolean rayHitsFoliage(Vector3 cam, Vector3 ball) {
+        // Bounding sphere around foliage — center matches the existing hit-detection anchor
+        float cy = pos.y + tH + fR / 4f;
+        float dx = ball.x - cam.x, dy = ball.y - cam.y, dz = ball.z - cam.z;
+        float fx = cam.x - pos.x, fy = cam.y - cy, fz = cam.z - pos.z;
+        float a = dx * dx + dy * dy + dz * dz;
+        if (a < 1e-6f) return fx * fx + fy * fy + fz * fz < fR * fR;
+        float b = 2 * (fx * dx + fy * dy + fz * dz);
+        float c = fx * fx + fy * fy + fz * fz - fR * fR;
+        float disc = b * b - 4 * a * c;
+        if (disc < 0) return false;
+        float sq = (float) Math.sqrt(disc);
+        float t1 = (-b - sq) / (2 * a), t2 = (-b + sq) / (2 * a);
+        return t2 >= 0 && t1 <= 1;
     }
 
     @Override

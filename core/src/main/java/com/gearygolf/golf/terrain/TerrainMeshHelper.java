@@ -31,7 +31,10 @@ public class TerrainMeshHelper {
     // --- NOISE STRENGTHS ---
     private static final float STONE_NOISE_STRENGTH = 0.12f;
     private static final float ROUGH_NOISE_STRENGTH = 0.06f;
-    private static final float SAND_NOISE_STRENGTH = 0.04f;
+    private static final float SAND_NOISE_STRENGTH  = 0.04f;
+    private static final float GREEN_NOISE_STRENGTH  = 0.05f;
+    private static final float GREEN_STRIPE_WIDTH     = 4.0f;
+    private static final float GREEN_STRIPE_INTENSITY = 0.06f;
 
     // --- SHADOW TINTING ---
     private static final float SHADOW_THRESHOLD = 0.75f;
@@ -53,10 +56,29 @@ public class TerrainMeshHelper {
         float textureMod = 1.0f;
 
         if (type == Terrain.TerrainType.GREEN) {
-            float avgY = (v1.y + v2.y + v3.y) / 3.0f;
+            float cx = (v1.x + v2.x + v3.x) / 3f;
+            float cz = (v1.z + v2.z + v3.z) / 3f;
+
+            // Height-based tone: higher parts of the green are slightly lighter.
             float range = maxH - minH;
-            float t = (range > 0.01f) ? MathUtils.clamp((avgY - minH) / range, 0f, 1f) : 0.5f;
-            color.set(0.05f + (0.1f * t), 0.5f + (0.3f * t), 0.1f + (0.1f * t), 1f);
+            float centroidY = (v1.y + v2.y + v3.y) / 3f;
+            float t = range > 0.01f ? MathUtils.clamp((centroidY - minH) / range, 0f, 1f) : 0.5f;
+            color.set(0.05f + 0.07f * t, 0.42f + 0.16f * t, 0.08f + 0.06f * t, 1f);
+
+            // Per-triangle noise: fine stipple texture.
+            float centroidSeed = cx * 12.9898f + cz * 78.233f;
+            float greenNoise = (Math.abs(MathUtils.sin(centroidSeed) * 43758.5453f)) % 1.0f;
+            textureMod = 1f + (greenNoise - 0.5f) * GREEN_NOISE_STRENGTH;
+
+            // Mow-line pattern: two perpendicular stripe sets combined additively.
+            // xLight + zLight gives 3 levels: 0 (dark), 0.5 (medium), 1 (bright).
+            // Each bright/dark tile is surrounded by 4 medium tiles — matching real mow lines.
+            int xCell = (int) Math.floor(cx / GREEN_STRIPE_WIDTH);
+            int zCell = (int) Math.floor(cz / GREEN_STRIPE_WIDTH);
+            float xLight = (xCell & 1) == 0 ? 1f : 0f;
+            float zLight = (zCell & 1) == 0 ? 1f : 0f;
+            float mowBrightness = (xLight + zLight) * 0.5f;
+            textureMod *= MathUtils.lerp(1f - GREEN_STRIPE_INTENSITY, 1f + GREEN_STRIPE_INTENSITY, mowBrightness);
         } else {
             color.set(type.color);
         }

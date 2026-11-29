@@ -21,11 +21,49 @@ public class StoneRunGenerator {
     public void generateStoneRun(Terrain.TerrainType[][] map, float[][] heights) {
         applyRollingSineGradients(heights);
         generateBaseMoat(heights);
+        applyBorderRamps(map, heights);
         applyInitialStoneBase(map);
         applyRoughCurvaturePass(map, heights);
         placeIntegratedPads(map, heights);
         applyStrataSand(map, heights);
         applyStoneNoise(map, heights);
+    }
+
+    private void applyBorderRamps(Terrain.TerrainType[][] map, float[][] heights) {
+        int SIZE_X = heights.length;
+        int SIZE_Z = heights[0].length;
+
+        float maxRampHeight = 1.75f;
+        float baseRadius    = 2f;
+        float variation     = 0.6f;
+        float freqX         = 0.07f;
+        float freqZ         = 0.09f;
+        float seedA         = rng.nextFloat() * 1000f;
+        float seedB         = rng.nextFloat() * 1000f;
+        float seedC         = rng.nextFloat() * 1000f;
+
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                if (map[x][z] == Terrain.TerrainType.TEE || map[x][z] == Terrain.TerrainType.GREEN) continue;
+
+                int edgeDist = Math.min(Math.min(x, SIZE_X - 1 - x), Math.min(z, SIZE_Z - 1 - z));
+
+                // Vary ramp radius per cell for an organic, inconsistent edge
+                float noise      = MathUtils.sin((x + seedA) * freqX) * variation
+                                 + MathUtils.cos((z + seedB) * freqZ) * (variation * 0.5f);
+                float rampRadius = baseRadius + noise;
+
+                if (edgeDist >= rampRadius) continue;
+
+                // Vary ramp height between 50–100% of max for an inconsistent wall
+                float hNoise   = (MathUtils.sin((x + seedC) * 0.11f) + MathUtils.cos((z + seedC) * 0.13f)) * 0.5f;
+                float localMax = maxRampHeight * (0.75f + hNoise * 0.25f);
+
+                float t     = 1f - edgeDist / rampRadius;  // 0 at ramp edge, 1 at map border
+                float curve = t * t;                        // quadratic: gradient increases toward the wall
+                heights[x][z] += localMax * curve;
+            }
+        }
     }
 
     private void applyRollingSineGradients(float[][] heights) {
@@ -103,7 +141,7 @@ public class StoneRunGenerator {
                 for (int z = 0; z < SIZE_Z; z++) {
                     float h = heights[x][z];
                     if (h >= localBase && h <= localBase + thickness) {
-                        if (map[x][z] != Terrain.TerrainType.GREEN && map[x][z] != Terrain.TerrainType.TEE) {
+                        if (map[x][z] != Terrain.TerrainType.GREEN && map[x][z] != Terrain.TerrainType.FRINGE && map[x][z] != Terrain.TerrainType.TEE) {
                             map[x][z] = Terrain.TerrainType.SAND;
                         }
                     }
@@ -149,7 +187,9 @@ public class StoneRunGenerator {
     private void applyInitialStoneBase(Terrain.TerrainType[][] map) {
         for (int x = 0; x < map.length; x++) {
             for (int z = 0; z < map[0].length; z++) {
-                if (map[x][z] != Terrain.TerrainType.GREEN && map[x][z] != Terrain.TerrainType.TEE) {
+                if (map[x][z] != Terrain.TerrainType.GREEN
+                        && map[x][z] != Terrain.TerrainType.FRINGE
+                        && map[x][z] != Terrain.TerrainType.TEE) {
                     map[x][z] = Terrain.TerrainType.STONE;
                 }
             }

@@ -83,7 +83,7 @@ public class BunkerGenerator {
         for (int x = (int)cx - rLimit; x <= (int)cx + rLimit; x++) {
             for (int z = (int)cz - rLimit; z <= (int)cz + rLimit; z++) {
                 if (x < 0 || x >= map.length || z < 0 || z >= map[0].length) continue;
-                if (map[x][z] == Terrain.TerrainType.GREEN || map[x][z] == Terrain.TerrainType.TEE) continue;
+                if (map[x][z] == Terrain.TerrainType.GREEN || map[x][z] == Terrain.TerrainType.FRINGE || map[x][z] == Terrain.TerrainType.TEE) continue;
                 if (isTooCloseToGreen(map, x, z, 1.2f)) continue;
 
                 float minDistance = calculateShapeDistance(type, x, z, lobes);

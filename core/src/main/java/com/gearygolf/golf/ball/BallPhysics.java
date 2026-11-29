@@ -147,25 +147,12 @@ public class BallPhysics {
         return false;
     }
 
-    // Low-speed friction boost: at very low speeds grass blades and surface micro-texture resist
-    // the last tiny motion far more than sustained rolling — modelling the kinetic→static friction
-    // transition. Without this, the ball finds a terminal-velocity creep on gentle slopes instead
-    // of stopping decisively. Boost ramps linearly from 1× at LOW_SPEED_THRESHOLD to MAX at ~0.
-    private static final float LOW_SPEED_THRESHOLD = 0.25f;  // m/s — below this, boost activates
-    private static final float LOW_SPEED_BOOST_MAX = 5.0f;   // friction multiplier at near-zero speed
-
     public static Vector3 getRollingFriction(Vector3 velocity, Vector3 normal, Terrain.TerrainType type, float gravity) {
         float speed = q(velocity.len());
         if (speed < 0.01f) return outFriction.setZero();
         // rollingFriction is the terrain-specific rolling resistance coefficient (separate from kineticFriction,
         // which governs skid/slip grip in bounce and resolveRollingSpin). Real greens ≈ 0.05 (~0.46 m/s²).
         float frictionMag = (type.rollingFriction * Math.abs(normal.y * gravity)) + (type.rollingResistance * speed);
-        // Apply low-speed boost so the ball stops decisively rather than creeping at terminal velocity.
-        if (speed < LOW_SPEED_THRESHOLD) {
-            float t = speed / LOW_SPEED_THRESHOLD;  // 0 at standstill → 1 at threshold
-            float boost = MathUtils.lerp(LOW_SPEED_BOOST_MAX, 1.0f, t);
-            frictionMag *= boost;
-        }
         outFriction.set(velocity).nor();
         outFriction.set(q(outFriction.x), q(outFriction.y), q(outFriction.z));
         return outFriction.scl(-frictionMag);
@@ -336,8 +323,8 @@ public class BallPhysics {
         // velocityCoupling — how hard spin pushes the ball (high = strong reversal force)
         // spinDecayFraction — what fraction of the normal angular correction actually eats the spin
         //                     (near-zero = spin acts like a flywheel, persists through rolling)
-        float velocityCoupling = 1.98f;  // how hard spin drives velocity; raise for snappier backspin kick
-        float spinDecayFraction = 2.43f; // how fast spin is consumed during rolling; tune upward to stop sooner
+        float velocityCoupling = 0.5f;   // how hard spin drives velocity during rolling; keep low to avoid spin dominating roll-out
+        float spinDecayFraction = 3.0f;  // how fast spin is consumed during rolling
 
         float preVelLen = q(velocity.len());
         float preSpinMag = q(spin.len());
@@ -356,6 +343,98 @@ public class BallPhysics {
             "slip=%.3f frRate=%.4f | velΔ=%+.3f spinΔ=%+.2f | vel=%.3f spin=%.2f",
             slipLen, frictionRate, q(velocity.len()) - preVelLen, q(spin.len()) - preSpinMag,
             q(velocity.len()), q(spin.len())));
+    }
+
+    /**
+     * Landing impulse: consumes contact-point slip in one physically-correct shot at the
+     * bounce→roll transition, using the actual impact normal impulse as the Coulomb budget.
+     *
+     * During a bounce the normal force is orders of magnitude larger than body weight, giving
+     * a correspondingly large friction budget. This is what allows a well-struck backspin shot
+     * to reverse direction on landing — the grip budget from the impact is enormous compared to
+     * what rolling friction could ever provide. By applying this impulse here, resolveRollingSpin
+     * inherits only the residual slip and can proceed smoothly rather than jerking the ball.
+     *
+     * Solid-sphere coupling (non-negotiable from angular impulse-momentum):
+     *   Δv_tan = -J_t            (oppose the slip)
+     *   Δω     = (5/2) × J_t / r (same impulse, rigid-body ratio)
+     * This means spin and velocity changes are proportional — there is no independent tuning.
+     *
+     * Terrain softness matters here: a soft green deforms on impact (pitch mark), giving more
+     * grab than a firmer fairway. Sand/mud are suppressed by stickinessInverse (ball plugs).
+     *
+     * @param normalImpulse  J_n per unit mass = absVDotN × (1 + restitution), stored at bounce
+     */
+    public static void applyLandingImpulse(Vector3 velocity, Vector3 spin, Vector3 normal,
+                                            float normalImpulse, float kineticFriction,
+                                            float softness, float rollingResistance, String label) {
+        // Contact-point slip — identical derivation to resolveRollingSpin
+        temp.set(spin).crs(normal);
+        float slipX = velocity.x - temp.x * BALL_RADIUS;
+        float slipY = velocity.y - temp.y * BALL_RADIUS;
+        float slipZ = velocity.z - temp.z * BALL_RADIUS;
+        // Remove normal component: act tangentially only
+        float slipDotN = slipX * normal.x + slipY * normal.y + slipZ * normal.z;
+        slipX -= slipDotN * normal.x;
+        slipY -= slipDotN * normal.y;
+        slipZ -= slipDotN * normal.z;
+        float slipLen = q((float) Math.sqrt(slipX * slipX + slipY * slipY + slipZ * slipZ));
+
+        if (slipLen < 0.001f) {
+            Gdx.app.log("LAND_IMP/" + label, "skip — already at pure rolling");
+            return;
+        }
+
+        float invSlip = 1f / slipLen;
+        float sdX = q(slipX * invSlip), sdY = q(slipY * invSlip), sdZ = q(slipZ * invSlip);
+
+        // Impulse to reach pure rolling for a solid sphere: J_t_pure = (2/7) × |slip|
+        // Derived from: v - ωr = 0 after impulse J, with Δv = J/m and Δω = (5/2)J/(mr).
+        float jPure = (2f / 7f) * slipLen;
+
+        // Effective friction: same as resolveTangentialBounce — kinetic base + softness boost
+        // + pitch-mark grab (soft terrain deforms on impact, gripping the ball harder).
+        // stickinessInverse suppresses this on sand/mud where the ball plugs rather than grabs.
+        float stickinessInverse = 1f / (1f + rollingResistance);
+        float pitchMarkBase = Math.min(normalImpulse / 18f, 1.0f)
+                            * MathUtils.clamp(slipLen / 10f, 0.2f, 1.0f);
+        float pitchMarkGrip = pitchMarkBase * softness * stickinessInverse * PITCH_MARK_SCALE;
+        float effectiveFriction = kineticFriction + (softness * FRICTION_SOFTNESS_BOOST) + pitchMarkGrip;
+
+        // Coulomb cap: tangential impulse ≤ μ × normal impulse
+        float jMax = effectiveFriction * normalImpulse;
+        float jT = Math.min(jPure, jMax);
+        boolean coulombCapped = jPure > jMax;
+
+        float preVelLen = q(velocity.len());
+        float preSpinMag = q(spin.len());
+
+        // Apply to velocity: impulse opposes the slip direction
+        velocity.x -= jT * sdX;
+        velocity.y -= jT * sdY;
+        velocity.z -= jT * sdZ;
+
+        // Apply to spin: (5/2) × jT / r  in direction (normal × slipDir)
+        // This is the rigid-body coupling from angular impulse-momentum — not independently tunable.
+        float spinScale = q((5f / 2f) * jT / BALL_RADIUS);
+        float nxsdX = q(normal.y * sdZ - normal.z * sdY);
+        float nxsdY = q(normal.z * sdX - normal.x * sdZ);
+        float nxsdZ = q(normal.x * sdY - normal.y * sdX);
+        spin.x += spinScale * nxsdX;
+        spin.y += spinScale * nxsdY;
+        spin.z += spinScale * nxsdZ;
+
+        float postVelLen = q(velocity.len());
+        float postSpinMag = q(spin.len());
+
+        Gdx.app.log("LAND_IMP/" + label, String.format(
+            "normalImp=%.3f slip=%.3f | jPure=%.3f jMax=%.3f → jT=%.3f%s | effFric=%.3f pitchGrip=%.3f",
+            normalImpulse, slipLen, jPure, jMax, jT, coulombCapped ? " [COULOMB]" : "",
+            effectiveFriction, pitchMarkGrip));
+        Gdx.app.log("LAND_IMP/" + label, String.format(
+            "vel %.3f→%.3f (Δ%+.3f)  spin %.2f→%.2f (Δ%+.2f)",
+            preVelLen, postVelLen, postVelLen - preVelLen,
+            preSpinMag, postSpinMag, postSpinMag - preSpinMag));
     }
 
     public static boolean handleMonolithCollision(Vector3 pos, Vector3 vel, Vector3 spin, Vector3 mPos, float mW, float mH, float mD, float mRot) {

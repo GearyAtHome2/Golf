@@ -108,6 +108,9 @@ public class Ball {
     private int rolloutBounceCount = 0;
     private final Vector3 rolloutLandPos = new Vector3();
     private static final float ROLLOUT_LOG_INTERVAL = 0.5f;
+    // Normal impulse (per unit mass) from the most recent bounce, stored for the landing impulse
+    // that fires on the first ROLLING frame. J_n = absVDotN × (1 + restitution). Reset at shot start.
+    private float lastLandingNormalImpulse = 0f;
 
     // Trajectory state (launch data used for apex/land calculations)
     private float flightLaunchSpeed = 0f;
@@ -414,7 +417,11 @@ public class Ball {
         if (position.y < terrainHeight && !BallPhysics.isWallCollision(normal, 45f)) position.y = terrainHeight;
 
         if (state == State.AIR && velocity.dot(normal) < -MIN_BOUNCE_VY) {
-            pendingBounceImpact = -velocity.dot(normal); // capture before velocity is changed
+            float absVDotN = -velocity.dot(normal); // capture before velocity is changed
+            pendingBounceImpact = absVDotN;
+            // J_n = absVDotN × (1 + restitution): the total normal impulse this bounce delivers.
+            // Stored so the landing impulse on the first ROLLING frame can use the actual impact budget.
+            lastLandingNormalImpulse = absVDotN * (1f + type.restitution);
             // Trajectory landing log — always active, fires once on first landing
             if (flightApexLogged) {
                 float totalHDist = Vector2.dst(position.x, position.z, flightLaunchPos.x, flightLaunchPos.z);
@@ -456,8 +463,19 @@ public class Ball {
             lastInteraction = Interaction.TERRAIN;
         } else {
             boolean wasNotRolling = (state != State.ROLLING);
+            State preRollingState = state;
             state = State.ROLLING;
-            if (wasNotRolling) { rollingTimeSeconds = 0f; undulationPhase = 0f; }
+            if (wasNotRolling) {
+                rollingTimeSeconds = 0f; undulationPhase = 0f;
+                // Landing impulse: apply the spin↔velocity transfer that the large impact normal force
+                // makes possible. CONTACT means we just bounced and have the stored J_n; AIR means a
+                // gentle approach below MIN_BOUNCE_VY so we estimate from the current vertical speed.
+                float impactNormalImpulse = (preRollingState == State.CONTACT)
+                    ? lastLandingNormalImpulse
+                    : Math.abs(velocity.dot(normal)) * (1f + type.restitution);
+                BallPhysics.applyLandingImpulse(velocity, spin, normal, impactNormalImpulse,
+                    type.kineticFriction, type.softness, type.rollingResistance, type.name());
+            }
             rollingTimeSeconds += delta;
             vTangent.set(velocity).sub(tempV1.set(normal).scl(velocity.dot(normal)));
             if (wasNotRolling) {
@@ -660,6 +678,7 @@ public class Ball {
                 Float.floatToRawIntBits(velocity.x), Float.floatToRawIntBits(velocity.y), Float.floatToRawIntBits(velocity.z)));
         rolloutBounceCount = 0;
         rolloutLandPos.set(position);
+        lastLandingNormalImpulse = 0f;
         rollingTimeSeconds = 0f;
         undulationPhase    = 0f;
         if (spinLoggingEnabled) {

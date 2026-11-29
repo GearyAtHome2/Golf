@@ -34,23 +34,23 @@ public class ClubInfoManager {
 
     public static String getCarryDistanceInfo(Club club) {
         return switch (club) {
-            case DRIVER -> "360 yds";
-            case WOOD_3 -> "340 yds";
-            case WOOD_5 -> "300 yds";
-            case HYBRID_3 -> "280 yds";
-            case IRON_2 -> "300 yds";
-            case IRON_3 -> "283 yds";
-            case IRON_4 -> "267 yds";
-            case IRON_5 -> "250 yds";
-            case IRON_6 -> "236 yds";
-            case IRON_7 -> "215 yds";
-            case IRON_8 -> "190 yds";
-            case IRON_9 -> "165 yds";
-            case PWEDGE -> "135 yds";
-            case GWEDGE -> "115 yds";
-            case SWEDGE -> "92 yds";
-            case LWEDGE -> "72 yds";
-            case PUTTER -> "40 yds";
+            case DRIVER  -> "360 yds";
+            case WOOD_3  -> "335 yds";
+            case WOOD_5  -> "310 yds";
+            case IRON_2  -> "300 yds";
+            case HYBRID_3 -> "275 yds";
+            case IRON_3  -> "275 yds";
+            case IRON_4  -> "251 yds";
+            case IRON_5  -> "229 yds";
+            case IRON_6  -> "208 yds";
+            case IRON_7  -> "188 yds";
+            case IRON_8  -> "169 yds";
+            case IRON_9  -> "151 yds";
+            case PWEDGE  -> "135 yds";
+            case GWEDGE  -> "120 yds";
+            case SWEDGE  -> "106 yds";
+            case LWEDGE  -> "93 yds";
+            case PUTTER  -> "40 yds";
             default -> "Typical Distance: --";
         };
     }

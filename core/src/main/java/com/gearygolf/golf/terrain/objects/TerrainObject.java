@@ -19,8 +19,11 @@ public abstract class TerrainObject {
 
     public abstract void dispose();
 
+    /** Returns true if this object lies between camPos and ballPos on the camera→ball ray. */
+    public abstract boolean isOccluding(Vector3 camPos, Vector3 ballPos);
+
     public void setTargetAlpha(float alpha) {
-        this.targetAlpha = alpha;
+        this.targetAlpha = Math.max(0.1f, alpha);
     }
 
     public Vector3 getPosition() {

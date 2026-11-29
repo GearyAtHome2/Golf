@@ -377,7 +377,7 @@ public class TutorialOverlayRenderer {
             case STEP_1_DISTANCE -> "Check the distance to the hole";
             case STEP_2_AIM      -> windAimText(wind);
             case STEP_3_INFO     -> "Check your club distances";
-            case STEP_4_CLUB     -> "Distance: 180 - press > a few times to switch to the 9 Iron";
+            case STEP_4_CLUB     -> "Distance: 185 - press > a few times to switch to the 8 Iron";
             case STEP_5_POWER    -> "Take a full swing";
             case STEP_6_HIT      -> "Stop the needle in the sweet spot!";
             case STEP_8_PUTTER   -> "Press >> to select the putter";
@@ -408,7 +408,7 @@ public class TutorialOverlayRenderer {
             case STEP_1_DISTANCE -> "Press F";
             case STEP_2_AIM      -> "Drag to rotate the camera";
             case STEP_3_INFO     -> "Press I";
-            case STEP_4_CLUB     -> "Scroll to select 9 Iron";
+            case STEP_4_CLUB     -> "Scroll to select 8 Iron";
             case STEP_5_POWER    -> "Hold Ctrl + Space";
             case STEP_6_HIT      -> "Press Space to stop the needle";
             case STEP_8_PUTTER   -> "Scroll to Putter, then aim and press Space";

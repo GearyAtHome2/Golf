@@ -37,6 +37,9 @@ public class SwingOverlay {
     // These are defaults (Tour Pro / no-difficulty); set per-difficulty via setClubSize().
     private float clubW = 11f;
     private float clubH = 34f;
+    // Sweet-spot fraction used to draw the centre band on the club face.
+    // Matches ShotController's contactSweetSpot; set via setContactSweetSpot().
+    private float contactSweetSpot = 0.35f;
     // How far to the RIGHT of the projected ball the club head sits.
     // "Right" in swing-view screen space = away from the target = where the backswing starts.
     private static final float CLUB_RIGHT_OFFSET = 46f;
@@ -45,7 +48,9 @@ public class SwingOverlay {
     /** Conversion from camera world-space offset (metres) to degrees of attack angle change. */
     private static final float CAM_SCALE = 0.10f;
     /** Maximum player-adjustable delta on top of the club's natural attack angle (degrees). */
-    private static final float MANUAL_RANGE_DEG = 8.0f;
+    private static final float MANUAL_RANGE_DEG = 9.0f;
+    /** Attack angle at which the edge power penalty begins (degrees). Keep in sync with ShotController. */
+    private static final float ATK_PENALTY_START_DEG = 7.0f;
     /** Degrees of attack angle change per HUD pixel of lateral drag.
      *  Full ±20% screen width (≈256 HUD units @ 1280) = ±MANUAL_RANGE_DEG. */
     private static final float DEG_PER_HUD_PX = MANUAL_RANGE_DEG / (0.20f * 1280f);
@@ -206,10 +211,23 @@ public class SwingOverlay {
         this.clubH = h;
     }
 
-    /** Set the natural attack angle for the current club. Call once when the swing view opens. */
-    public void setNaturalAttackAngleDeg(float deg) {
+    /** Sets the sweet-spot fraction so the green centre band scales with difficulty. */
+    public void setContactSweetSpot(float sweetSpot) {
+        this.contactSweetSpot = sweetSpot;
+    }
+
+    /**
+     * Set the natural attack angle for the current club. Call once when the swing view opens.
+     *
+     * @param deg           Club's natural attack angle (degrees, negative = descending).
+     * @param autoPopulate  If true (SCRATCH/PRO), ball starts at the club's natural position
+     *                      (manualDelta = 0, effective attack = naturalAttack). If false
+     *                      (TOUR_PRO), ball starts at a neutral centre position
+     *                      (manualDelta = −naturalAttack, effective attack = 0).
+     */
+    public void setNaturalAttackAngleDeg(float deg, boolean autoPopulate) {
         this.naturalAttackAngleDeg = deg;
-        this.manualAttackDeltaDeg  = 0f; // reset manual offset for new club/shot
+        this.manualAttackDeltaDeg  = autoPopulate ? 0f : -deg;
     }
 
     /** Sets the follow-through angle threshold (degrees) for HIGH/NEUTRAL/LOW classification. */
@@ -433,6 +451,15 @@ public class SwingOverlay {
         sr.setColor(clubHeadColor);
         sr.rect(clubX - clubW * 0.5f, clubY - clubH * 0.5f, clubW, clubH);
 
+        // ── Sweet-spot band: green centre strip showing the zero-penalty zone ─
+        // Height = contactSweetSpot * clubH (±sweetSpot of the normalised ±1 range).
+        // Only drawn before impact so it doesn't compete with the contact dot.
+        if (!analyser.isImpactCaptured()) {
+            float sweetHalf = contactSweetSpot * clubH * 0.5f;
+            sr.setColor(0.45f, 0.85f, 0.45f, 1f);
+            sr.rect(clubX - clubW * 0.5f, clubY - sweetHalf, clubW, sweetHalf * 2f);
+        }
+
         // ── Contact marker: coloured dot on club face at the ball's position ───
         // clubY is frozen at impactCrossY (where the trail crossed), so the dot
         // at ballHudY correctly shows where on the face the ball was struck.
@@ -499,12 +526,14 @@ public class SwingOverlay {
         if (showingOverview && savedResult != null) {
             float W = hudViewport.getWorldWidth();
             float H = hudViewport.getWorldHeight();
-            float panelX = W * 0.24f;
-            float panelY = H * 0.57f;
-            float panelW = W * 0.52f;
-            float panelH = H * 0.37f;
-            float rowH   = panelH / 9f;
-            float barW   = W * 0.008f;
+            float panelX  = W * 0.24f;
+            float panelW  = W * 0.52f;
+            float basePanelH = H * 0.37f;
+            float rowH    = basePanelH / 9f;
+            boolean hasPenaltyRow = atkEdgeT(savedResult.attackAngleDeg) > 0f;
+            float panelH  = hasPenaltyRow ? basePanelH + rowH : basePanelH;
+            float panelY  = H * 0.57f - (hasPenaltyRow ? rowH : 0f);  // grow downward
+            float barW    = W * 0.008f;
             sr.setColor(0.06f, 0.06f, 0.10f, 0.88f);
             sr.rect(panelX, panelY, panelW, panelH);
             // Coloured quality bars — one per data row.
@@ -529,6 +558,11 @@ public class SwingOverlay {
             for (int i = 0; i < rowColors.length; i++) {
                 sr.setColor(rowColors[i]);
                 sr.rect(panelX, rowTops[i], barW, rowH);
+            }
+            if (hasPenaltyRow) {
+                Color penaltyBarColor = overviewAttackColor(savedResult); // same dark gradient
+                sr.setColor(penaltyBarColor);
+                sr.rect(panelX, panelY + panelH - rowH * 9.1f, barW, rowH);
             }
         }
 
@@ -592,11 +626,15 @@ public class SwingOverlay {
             String atkDir = total > 0.5f ? "ASCENDING" : total < -0.5f ? "DESCENDING" : "LEVEL";
             String atkLine = String.format("%s  %+.1f\u00b0", atkDir, total);
             font.getData().setScale(hudViewport.getWorldHeight() * 0.0020f);
-            // Colour: green near natural angle (small manual delta), yellow/orange as pushed far
+            // Colour: green near natural angle, yellow/orange as pushed far, darkens to black in penalty zone
             float manualAbs = Math.abs(manualAttackDeltaDeg);
             Color atkColor = manualAbs < 3f ? Color.GREEN
                            : manualAbs < 6f ? Color.YELLOW
                            : new Color(1f, 0.5f, 0.1f, 1f);
+            float edgeT = atkEdgeT(total);
+            if (edgeT > 0f) {
+                atkColor = new Color(atkColor).lerp(Color.BLACK, edgeT);
+            }
             font.setColor(atkColor);
             layout.setText(font, atkLine);
             font.draw(batch, atkLine,
@@ -650,12 +688,15 @@ public class SwingOverlay {
         float W = vp.getWorldWidth();
         float H = vp.getWorldHeight();
         // Panel bounds — must match the SR background drawn earlier.
-        float panelX = W * 0.24f;
-        float panelY = H * 0.57f;
-        float panelW = W * 0.52f;
-        float panelH = H * 0.37f;
-        float pad    = W * 0.018f;
-        float col2X  = panelX + panelW * 0.36f;
+        float panelX     = W * 0.24f;
+        float panelW     = W * 0.52f;
+        float basePanelH = H * 0.37f;
+        float rowH       = basePanelH / 9f;
+        boolean hasPenaltyRow = atkEdgeT(r.attackAngleDeg) > 0f;
+        float panelH     = hasPenaltyRow ? basePanelH + rowH : basePanelH;
+        float panelY     = H * 0.57f - (hasPenaltyRow ? rowH : 0f);
+        float pad        = W * 0.018f;
+        float col2X      = panelX + panelW * 0.36f;
 
         float rowScale    = H * 0.0016f;
         float footerScale = H * 0.0012f;
@@ -664,7 +705,6 @@ public class SwingOverlay {
 
         // Row baselines are spaced evenly across the lower 8/9 of the panel
         // (top 1/9 is the header area, occupied by the "RESULT" phase label).
-        float rowH = panelH / 9f;
         float row1Y = panelY + panelH - rowH * 1.6f;
         float row2Y = row1Y - rowH;
         float row3Y = row2Y - rowH;
@@ -672,6 +712,7 @@ public class SwingOverlay {
         float row5Y = row4Y - rowH;
         float row6Y = row5Y - rowH;
         float row7Y = row6Y - rowH;
+        float row8Y = row7Y - rowH;
 
         // Row 1: TEMPO
         String tempoVal = switch (r.tempoResult) {
@@ -745,6 +786,18 @@ public class SwingOverlay {
         font.setColor(overviewAttackColor(r));
         font.draw(batch, atkVal, col2X, row7Y);
 
+        // Row 8: POWER LIMIT (only shown in edge penalty zone)
+        if (hasPenaltyRow) {
+            float edgeT = atkEdgeT(r.attackAngleDeg);
+            float penalty = Math.min(0.75f, (float) Math.pow(edgeT, 6) * 0.60f);
+            String penVal = String.format("EDGE  -%d%%", (int)(penalty * 100));
+            Color penColor = new Color(overviewAttackColor(r));  // inherits the darkened orange→black
+            font.setColor(Color.WHITE);
+            font.draw(batch, "POWER", panelX + pad, row8Y);
+            font.setColor(penColor);
+            font.draw(batch, penVal, col2X, row8Y);
+        }
+
         // Footer
         font.getData().setScale(footerScale);
         font.setColor(0.45f, 0.45f, 0.45f, 1f);
@@ -800,12 +853,22 @@ public class SwingOverlay {
              : new Color(1f, 0.5f, 0.1f, 1f);
     }
 
+    /** Returns 0–1 edge penalty factor for the given attack angle (0 = no penalty zone). */
+    private static float atkEdgeT(float angleDeg) {
+        float absAtk = Math.abs(angleDeg);
+        return MathUtils.clamp((absAtk - ATK_PENALTY_START_DEG) / (MANUAL_RANGE_DEG - ATK_PENALTY_START_DEG), 0f, 1f);
+    }
+
     private static Color overviewAttackColor(SwingResult r) {
-        // Neutral is green; extreme values (> ±5°) go orange — just informational.
         float abs = Math.abs(r.attackAngleDeg);
-        return abs < 3f ? Color.GREEN
-             : abs < 6f ? Color.YELLOW
-             : new Color(1f, 0.5f, 0.1f, 1f);
+        Color base = abs < 3f ? Color.GREEN
+                   : abs < 6f ? Color.YELLOW
+                   : new Color(1f, 0.5f, 0.1f, 1f);
+        float edgeT = atkEdgeT(r.attackAngleDeg);
+        if (edgeT > 0f) {
+            base = new Color(base).lerp(Color.BLACK, edgeT);
+        }
+        return base;
     }
 
     // -------------------------------------------------------------------------

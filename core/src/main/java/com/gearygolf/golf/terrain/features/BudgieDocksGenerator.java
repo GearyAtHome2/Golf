@@ -723,8 +723,8 @@ public class BudgieDocksGenerator {
     /**
      * Paints the park as a formal London-square garden:
      *
-     *   [ROUGH border 4–6u] [STONE perimeter path 5u] [FAIRWAY + trees]
-     *              [STONE cardinal paths N/S/E/W 5u wide]
+     *   [ROUGH border 3–4u] [STONE perimeter path 3–4u] [FAIRWAY + clustered trees]
+     *              [STONE cardinal paths N/S/E/W 3u wide]
      *                    [STONE pond ring 2u] [circular pond STONE floor]
      *
      * Zone priority (outer → inner):
@@ -733,7 +733,12 @@ public class BudgieDocksGenerator {
      *   3. Pond border ring   — STONE at plazaH (2-cell rim around pond)
      *   4. Perimeter path     — STONE immediately inside the rough border
      *   5. Cardinal paths     — STONE N-S and E-W bands through the centre
-     *   6. FAIRWAY            — remainder, sparse trees ~1%
+     *   6. FAIRWAY            — remainder, clustered trees via Gaussian blobs
+     *
+     * Tree clusters: the FAIRWAY interior is divided into 4 quadrants by the cardinal
+     * paths.  Each quadrant gets 1–2 clusters (par 4: 3–5 total; par 5: 5–7 total).
+     * Each cluster has a Gaussian density falloff producing a roughly circular blob.
+     * Trees are only ever placed on FAIRWAY tiles — stone paths and rough are unaffected.
      */
     private void applyParkFeatures(Terrain.TerrainType[][] map, float[][] heights,
                                    List<Tree> trees,
@@ -750,10 +755,81 @@ public class BudgieDocksGenerator {
         final int cZ = (parkStartZ + parkEndZ) / 2;
         final float pondFloor  = pondWater - 0.15f;
 
-        final float treeH    = data.getTreeHeight();
-        final float foliageR = data.getFoliageRadius();
+        final float treeH    = data.getTreeHeight() * 0.75f;   // slightly smaller than border trees
+        final float foliageR = data.getFoliageRadius() * 0.75f;
         final float baseRot  = parkRng.nextFloat() * 360f;
 
+        // ── Generate cluster centres for the FAIRWAY tree blobs ───────────────
+        // Total clusters: par 4 → 3–5, par 5 → 5–7.  Distributed across 4 quadrants
+        // (1–2 per quadrant) so the blobs feel spread out, not bunched.
+        final int totalClusters = (data.getPar() == 5)
+                ? (5 + parkRng.nextInt(3))   // 5–7
+                : (3 + parkRng.nextInt(3));   // 3–5
+
+        // Interior bounds (inside rough border + perimeter path)
+        final int intXL = parkXL     + roughBorder + perimPathW;
+        final int intXR = parkXR     - roughBorder - perimPathW;
+        final int intZL = parkStartZ + roughBorder + perimPathW;
+        final int intZR = parkEndZ   - roughBorder - perimPathW;
+        final int cardClear = cardHalfW + 4;         // cluster centres stay away from paths
+        final int pondClear = pondRadius + pondRingW + 4;  // and away from the pond
+
+        // Quadrant safe zones [xL, xR, zL, zR] for cluster centre placement
+        int[][] quads = {
+            { intXL,          cX - cardClear, intZL,          cZ - cardClear },  // top-left
+            { cX + cardClear, intXR,          intZL,          cZ - cardClear },  // top-right
+            { intXL,          cX - cardClear, cZ + cardClear, intZR          },  // bottom-left
+            { cX + cardClear, intXR,          cZ + cardClear, intZR          },  // bottom-right
+        };
+
+        // Distribute totalClusters: each quadrant gets a base count, extras go to randomly
+        // chosen quadrants so no quadrant ever gets more than 2.
+        int[] perQuad = new int[4];
+        int   base    = totalClusters / 4;
+        int   extra   = totalClusters % 4;
+        for (int q = 0; q < 4; q++) perQuad[q] = base;
+        // Hand out extras to random distinct quadrants (Fisher-Yates partial shuffle)
+        int[] qOrder = { 0, 1, 2, 3 };
+        for (int i = 0; i < extra; i++) {
+            int j = i + parkRng.nextInt(4 - i);
+            int tmp = qOrder[i]; qOrder[i] = qOrder[j]; qOrder[j] = tmp;
+            perQuad[qOrder[i]]++;
+        }
+
+        int[]   clCX    = new int[totalClusters];
+        int[]   clCZ    = new int[totalClusters];
+        float[] clSigma = new float[totalClusters];
+        float[] clPeak  = new float[totalClusters];
+        int     numCl   = 0;
+
+        for (int q = 0; q < 4; q++) {
+            int[] qb = quads[q];
+            int   qxW = qb[1] - qb[0];
+            int   qzW = qb[3] - qb[2];
+            if (qxW < 3 || qzW < 3) continue;
+
+            for (int ic = 0; ic < perQuad[q]; ic++) {
+                // Rejection-sample a point that clears the pond
+                int cx_ = -1, cz_ = -1;
+                for (int attempt = 0; attempt < 15; attempt++) {
+                    int tx = qb[0] + parkRng.nextInt(qxW);
+                    int tz = qb[2] + parkRng.nextInt(qzW);
+                    float ddx = tx - cX, ddz = tz - cZ;
+                    if (ddx * ddx + ddz * ddz > (float) pondClear * pondClear) {
+                        cx_ = tx; cz_ = tz; break;
+                    }
+                }
+                if (cx_ < 0) continue;
+                clCX[numCl]    = cx_;
+                clCZ[numCl]    = cz_;
+                clSigma[numCl] = 8f + parkRng.nextFloat() * 5f;    // 8–13 cell hard radius
+                clPeak[numCl]  = 0.15f + parkRng.nextFloat() * 0.10f; // 15–25% flat density
+                numCl++;
+            }
+        }
+        final int NUM_CLUSTERS = numCl;
+
+        // ── Main paint loop ───────────────────────────────────────────────────
         for (int x = parkXL; x <= parkXR; x++) {
             if (x < 0 || x >= SIZE_X) continue;
             for (int z = parkStartZ; z <= parkEndZ; z++) {
@@ -776,8 +852,9 @@ public class BudgieDocksGenerator {
                     if (parkRng.nextFloat() < 0.07f) {
                         float wx = (x + parkRng.nextFloat()) - SIZE_X / 2f;
                         float wz = (z + parkRng.nextFloat()) - SIZE_Z / 2f;
-                        trees.add(new Tree(wx, plazaH, wz, treeH, data.getTrunkRadius(),
-                                foliageR, data.getTreeScheme(), parkRng, baseRot));
+                        trees.add(new Tree(wx, plazaH, wz, data.getTreeHeight(),
+                                data.getTrunkRadius(), data.getFoliageRadius(),
+                                data.getTreeScheme(), parkRng, baseRot));
                     }
                 } else if (distCenter < pondRadius) {
                     // ── Pond interior — STONE floor, water plane renders above ─
@@ -796,10 +873,24 @@ public class BudgieDocksGenerator {
                     map[x][z]     = Terrain.TerrainType.STONE;
                     heights[x][z] = plazaH;
                 } else {
-                    // ── FAIRWAY interior — sparse trees ───────────────────────
+                    // ── FAIRWAY interior — Gaussian cluster trees ─────────────
                     map[x][z]     = Terrain.TerrainType.FAIRWAY;
                     heights[x][z] = plazaH;
-                    if (parkRng.nextFloat() < 0.0033f) {
+                    // Flat-top circle: uniform density inside the radius, 2-cell soft edge.
+                    // Clusters don't stack — take the max contribution so overlaps don't
+                    // artificially double the density.
+                    float prob = 0f;
+                    final float EDGE = 2f;
+                    for (int i = 0; i < NUM_CLUSTERS; i++) {
+                        float cdx  = x - clCX[i], cdz = z - clCZ[i];
+                        float dist = (float) Math.sqrt(cdx * cdx + cdz * cdz);
+                        float r    = clSigma[i];
+                        if (dist <= r + EDGE) {
+                            float t = dist <= r ? 1f : 1f - (dist - r) / EDGE;
+                            prob = Math.max(prob, clPeak[i] * t);
+                        }
+                    }
+                    if (parkRng.nextFloat() < prob) {
                         float wx = (x + parkRng.nextFloat()) - SIZE_X / 2f;
                         float wz = (z + parkRng.nextFloat()) - SIZE_Z / 2f;
                         trees.add(new Tree(wx, plazaH, wz, treeH, data.getTrunkRadius(),

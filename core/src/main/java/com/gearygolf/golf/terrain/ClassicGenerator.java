@@ -37,11 +37,17 @@ public class ClassicGenerator implements ITerrainGenerator {
     private final TableMountainGenerator tableMountainGenerator;
     private final GoldsmithBowlGenerator goldsmithBowlGenerator;
     private final DoglegRiverGenerator doglegRiverGenerator;
+    private final SpireValleyGenerator spireValleyGenerator;
+    private final BudgieDocksGenerator budgieDocksGenerator;
+    private final BushWorldGenerator bushWorldGenerator;
     private final TreePlacer treePlacer;
     private final TerrainPassApplier terrainPassApplier;
 
     private final float MONOLITH_UNDERGROUND_OFFSET = 1.0f;
     private final float MONOLITH_SPAWN_CHANCE = 0.033f;
+
+    /** True when the map was horizontally mirrored this generation (BUDGIE_DOCKS / DOGLEG_RIVER). */
+    private boolean mapWasFlipped = false;
 
     private final float off1, off2;
     private final float[] waveAngles = new float[10];
@@ -49,10 +55,19 @@ public class ClassicGenerator implements ITerrainGenerator {
     private final float[] waveAmps = new float[10];
     private final float[] waveOffsets = new float[10];
 
-    private final float[] greenWaveAngles = new float[4];
+    private final float[] greenWaveAngles  = new float[4];
     private final float[] greenWaveOffsets = new float[4];
-    private final float[] greenWaveFreqs = new float[4];
+    private final float[] greenWaveFreqs   = new float[4];
+    private final float[] greenWaveAmps    = new float[4];
     private float greenTiltDx, greenTiltDz;
+    /** Overall undulation height scale for this green. Randomised per hole: 1.0–3.0 units peak-to-trough. */
+    private float greenUndulationScale;
+    /** Set by flattenGreenSurface when tiers are applied; causes applyGreenUndulations to halve the scale. */
+    private boolean greenIsTiered;
+    /** Raw slope magnitude sampled at greenRadius × 1.0 BEFORE getFinalRaw flattening. */
+    private float preFlattenSlopeMag;
+    /** Number of green tiers chosen from the pre-flatten slope: 1 = flat, 2 = two tiers, 3 = three tiers. */
+    private int greenTierCount = 1;
 
     private List<CraterRecord> craters = new ArrayList<>();
     private List<BunkerGenerator.BunkerRecord> bunkerRecords = new ArrayList<>();
@@ -79,15 +94,64 @@ public class ClassicGenerator implements ITerrainGenerator {
             waveOffsets[i] = rng.nextFloat() * 100f;
         }
 
+        // Multi-octave green undulation.
+        //
+        // Angle strategy:
+        //   The streaking/grid artefact depends on frequency: waves at the SAME frequency
+        //   that are near-perpendicular create a grid; waves at DIFFERENT frequencies can
+        //   be at any angle safely. So:
+        //   - Wave 0 (large) and wave 1 (medium) get independent random angles.
+        //     They are at different frequencies so perpendicularity is fine.
+        //   - Wave 2 (fine) and wave 3 (finest) also get independent random angles.
+        //   This gives the green a primary break direction (wave 0), a secondary cross-break
+        //   (wave 1 at a different angle), and fine surface texture at any orientation.
+        //   Streaking is prevented because no two waves share both a similar frequency AND
+        //   a similar angle.
+        //
+        // Character randomisation:
+        //   "largeWeight" controls how dominant the broad single-direction break is.
+        //   High largeWeight → clean readable single break.
+        //   Low largeWeight → more complex multi-break surface.
+        //   Frequencies are randomised ±20% around base octave values so every green
+        //   has a slightly different spatial character.
+
+        // Frequencies: base octaves with ±20% per-wave jitter
+        float[] BASE_FREQS = { 0.04f, 0.09f, 0.24f, 0.52f };
         for (int i = 0; i < 4; i++) {
-            greenWaveAngles[i]  = rng.nextFloat() * MathUtils.PI * 2;
-            greenWaveOffsets[i] = rng.nextFloat() * 100f;
-            greenWaveFreqs[i]   = 0.32f * (1f + (rng.nextFloat() - 0.5f) * 0.1f);
+            greenWaveFreqs[i] = BASE_FREQS[i] * (0.80f + rng.nextFloat() * 0.40f);
         }
+
+        // Angles: waves 0+1 fully independent, waves 2+3 fully independent.
+        // No clustering — different frequencies mean any angle pairing is safe.
+        for (int i = 0; i < 4; i++) {
+            greenWaveAngles[i] = rng.nextFloat() * MathUtils.PI * 2f;
+        }
+
+        // Offsets: wide range for variety
+        for (int i = 0; i < 4; i++) {
+            greenWaveOffsets[i] = rng.nextFloat() * 500f;
+        }
+
+        // Amplitudes: randomised character — every green lands somewhere on the
+        // spectrum from "clean dominant break" to "complex multi-direction surface".
+        // largeWeight ∈ [0.5, 1.0]: how much the large-scale wave dominates.
+        // fineWeight  ∈ [0.1, 0.4]: fine-scale texture strength, independent of large.
+        float largeWeight = 0.5f + rng.nextFloat() * 0.5f;
+        float fineWeight  = 0.10f + rng.nextFloat() * 0.30f;
+        greenWaveAmps[0] = largeWeight;
+        greenWaveAmps[1] = largeWeight * (0.30f + rng.nextFloat() * 0.40f); // 30–70% of large
+        greenWaveAmps[2] = fineWeight;
+        greenWaveAmps[3] = fineWeight  * (0.40f + rng.nextFloat() * 0.40f); // 40–80% of fine
         float tiltAngle = rng.nextFloat() * MathUtils.PI * 2;
         float tiltMag   = 0.006f + rng.nextFloat() * 0.009f;
         greenTiltDx = MathUtils.cos(tiltAngle) * tiltMag;
         greenTiltDz = MathUtils.sin(tiltAngle) * tiltMag;
+
+        // Overall undulation amplitude scale: randomised per hole so greens range from
+        // gentle (easy to putt) to dramatic (reading breaks is part of the challenge).
+        // Range 1.0–3.0: multiplied onto the normalised [-1,1] calculateUndulation result,
+        // giving peak-to-trough surface variation of roughly 2–6 units across the green.
+        greenUndulationScale = 1.0f + rng.nextFloat() * 2.0f;
 
         this.processor          = new FeatureProcessor(data, rng, off1, off2, waveAngles, waveFreqs, waveAmps, waveOffsets);
         this.cenoteGenerator    = new CenoteGenerator(rng);
@@ -110,6 +174,12 @@ public class ClassicGenerator implements ITerrainGenerator {
                 ? new GoldsmithBowlGenerator(data) : null;
         this.doglegRiverGenerator    = (spec.terrainFeature == ArchetypeSpec.TerrainFeature.DOGLEG_RIVER)
                 ? new DoglegRiverGenerator(data, spec) : null;
+        this.spireValleyGenerator    = (spec.terrainFeature == ArchetypeSpec.TerrainFeature.SPIRE_VALLEY)
+                ? new SpireValleyGenerator(data) : null;
+        this.budgieDocksGenerator    = (spec.terrainFeature == ArchetypeSpec.TerrainFeature.BUDGIE_DOCKS)
+                ? new BudgieDocksGenerator(data) : null;
+        this.bushWorldGenerator      = (spec.terrainFeature == ArchetypeSpec.TerrainFeature.BUSH_WORLD)
+                ? new BushWorldGenerator(data) : null;
 
         this.treePlacer         = new TreePlacer(rng, data, spec, craters, bunkerRecords, cypressBayouGenerator);
         this.terrainPassApplier = new TerrainPassApplier(data, spec, processor, rng, off1, off2);
@@ -130,10 +200,17 @@ public class ClassicGenerator implements ITerrainGenerator {
         boolean isPathDependent = data.getTerrainAlgorithm() == LevelData.TerrainAlgorithm.RAISED_FAIRWAY
                 || data.getTerrainAlgorithm() == LevelData.TerrainAlgorithm.SUNKEN_FAIRWAY;
 
-        int greenCenterZ = (int) (SIZE_Z * 0.85f);
+        // BUDGIE_DOCKS places the green 65 units from the back wall.
+        // BUSH_WORLD uses 92.5% — tighter map sizes leave only ~5% dead space behind the green.
+        // All others use 85%.
+        int greenCenterZ = (spec.terrainFeature == ArchetypeSpec.TerrainFeature.BUDGIE_DOCKS)
+                ? SIZE_Z - 65
+                : (spec.terrainFeature == ArchetypeSpec.TerrainFeature.BUSH_WORLD)
+                ? (int) (SIZE_Z * 0.925f)
+                : (int) (SIZE_Z * 0.85f);
         float greenOffset = spec.greenXFraction >= 0
                 ? (spec.greenXFraction * SIZE_X - SIZE_X / 2f)
-                : (rng.nextFloat() - 0.5f) * (SIZE_X * 0.5f);
+                : (rng.nextFloat() - 0.5f) * (SIZE_X * spec.greenXOffsetMax * 2f);
         int greenCenterX = MathUtils.clamp((int) (SIZE_X / 2 + greenOffset), 20, SIZE_X - 20);
 
         long tTotal = PerfLog.now();
@@ -154,6 +231,10 @@ public class ClassicGenerator implements ITerrainGenerator {
 
         long t3 = PerfLog.now();
         generateHeightMap(map, heights, greenCenterX, greenCenterZ, isPathMask, greenBuffer, isPathDependent);
+        if (spec.fairwayNoiseSuppression < 1.0f) {
+            int passes = Math.round((1.0f - spec.fairwayNoiseSuppression) * 10f);
+            smoothFairwayArea(heights, isPathMask, 8, passes);
+        }
         PerfLog.log("generateHeightMap", t3);
 
         long t4 = PerfLog.now();
@@ -170,6 +251,33 @@ public class ClassicGenerator implements ITerrainGenerator {
         int SIZE_Z = map[0].length;
         float teeSafety = data.getTeeHeight() + 0.2f;
         float teeFlatBufferZ = 0.12f;
+
+        // ── Sample raw slope before getFinalRaw flattens the green, then pick tier count ──
+        if (spec.flattenGreen) {
+            float sampleR = data.getGreenRadius();
+            float rawSlopeX = 0f, rawSlopeZ = 0f;
+            for (int i = 0; i < 8; i++) {
+                float ang = i * MathUtils.PI / 4f;
+                int sx = MathUtils.clamp((int)(gCX + MathUtils.cos(ang) * sampleR), 0, SIZE_X - 1);
+                int sz = MathUtils.clamp((int)(gCZ + MathUtils.sin(ang) * sampleR), 0, SIZE_Z - 1);
+                float zNorm = sz / (float)(SIZE_Z - 1);
+                boolean isElevated = pathMask[sx][sz] || greenBuf[sx][sz];
+                float rawH = calculateBaseElevation(zNorm, teeFlatBufferZ, teeSafety, isElevated, spec.useCliffElevation);
+                float hillRamp = TerrainUtils.smoothstep(MathUtils.clamp((zNorm - teeFlatBufferZ) / 0.1f, 0f, 1f));
+                rawH += calculateNoise(sx, sz, pathMask, spec.useMogulNoise) * hillRamp;
+                rawSlopeX += MathUtils.cos(ang) * rawH;
+                rawSlopeZ += MathUtils.sin(ang) * rawH;
+            }
+            rawSlopeX /= 8f;
+            rawSlopeZ /= 8f;
+            preFlattenSlopeMag = (float) Math.sqrt(rawSlopeX * rawSlopeX + rawSlopeZ * rawSlopeZ);
+
+            int maxTiers = preFlattenSlopeMag >= 0.7f ? 3 : preFlattenSlopeMag >= 0.3f ? 2 : 1;
+            greenTierCount = rng.nextInt(maxTiers) + 1;
+        } else {
+            preFlattenSlopeMag = 0f;
+            greenTierCount = 1;
+        }
 
         long tCellLoop = PerfLog.now();
         for (int x = 0; x < SIZE_X; x++) {
@@ -191,11 +299,11 @@ public class ClassicGenerator implements ITerrainGenerator {
 
                 float distGreen = Vector3.dst(x, z, 0, gCX, gCZ, 0);
                 float greenRadius = SIZE_Z * spec.greenHmapRadiusFraction;
-                float protectedHeight = (isPathDependent && !isElevated) ? currentHeight : getFinalRaw(distGreen, greenRadius, currentHeight);
+                float protectedHeight = (isPathDependent && !isElevated) ? currentHeight : getFinalRaw(distGreen, greenRadius, currentHeight, greenTierCount);
 
                 float greenEffectMask = (float) Math.pow(1.0f - MathUtils.clamp(distGreen / 94.0f, 0f, 1f), 4.0f);
                 float tilt = (x - gCX) * greenTiltDx + (z - gCZ) * greenTiltDz;
-                protectedHeight += (GreenHelper.calculateUndulation(x, z, greenWaveAngles, greenWaveOffsets, greenWaveFreqs) + tilt) * greenEffectMask;
+                protectedHeight += (GreenHelper.calculateUndulation(x, z, greenWaveAngles, greenWaveOffsets, greenWaveFreqs, greenWaveAmps) * greenUndulationScale + tilt) * greenEffectMask;
 
                 float teeT = MathUtils.clamp(zNorm / 0.15f, 0f, 1f);
                 heights[x][z] = MathUtils.lerp(teeSafety, protectedHeight, TerrainUtils.smoothstep(teeT));
@@ -203,6 +311,51 @@ public class ClassicGenerator implements ITerrainGenerator {
         }
         if (spec.useMogulNoise) {
             PerfLog.log("generateHeightMap cell loop [" + SIZE_X + "x" + SIZE_Z + "=" + (SIZE_X * SIZE_Z) + " cells, mogul getDistToPath r=18 per cell]", tCellLoop);
+        }
+    }
+
+    /**
+     * Blurs heights within the fairway path and a surrounding buffer zone.
+     * Multiple passes of 3x3 box blur create a smooth gradient from flattened
+     * fairway into the surrounding rough — no cliff edges.
+     */
+    private void smoothFairwayArea(float[][] heights, boolean[][] pathMask, int bufferRadius, int passes) {
+        int W = heights.length, H = heights[0].length;
+
+        // Mark zone: all pathMask cells + cells within bufferRadius of one
+        boolean[][] zone = new boolean[W][H];
+        for (int x = 0; x < W; x++) {
+            for (int z = 0; z < H; z++) {
+                if (!pathMask[x][z]) continue;
+                for (int dx = -bufferRadius; dx <= bufferRadius; dx++) {
+                    int nx = x + dx;
+                    if (nx < 0 || nx >= W) continue;
+                    for (int dz = -bufferRadius; dz <= bufferRadius; dz++) {
+                        int nz = z + dz;
+                        if (nz >= 0 && nz < H) zone[nx][nz] = true;
+                    }
+                }
+            }
+        }
+
+        float[][] temp = new float[W][H];
+        for (int p = 0; p < passes; p++) {
+            for (int x = 0; x < W; x++) {
+                for (int z = 0; z < H; z++) {
+                    if (!zone[x][z]) { temp[x][z] = heights[x][z]; continue; }
+                    float sum = 0f; int count = 0;
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int nx = x + dx;
+                        if (nx < 0 || nx >= W) continue;
+                        for (int dz = -1; dz <= 1; dz++) {
+                            int nz = z + dz;
+                            if (nz >= 0 && nz < H) { sum += heights[nx][nz]; count++; }
+                        }
+                    }
+                    temp[x][z] = sum / count;
+                }
+            }
+            for (int x = 0; x < W; x++) System.arraycopy(temp[x], 0, heights[x], 0, H);
         }
     }
 
@@ -271,7 +424,8 @@ public class ClassicGenerator implements ITerrainGenerator {
                 clippertonRockGenerator.generateClippertonRock(map, h, gX, gZ, data.getWaterLevel());
                 break;
             case OASIS_DUNES:
-                oasisDunesGenerator.generateOasisDunes(map, h, gX, gZ);
+                oasisDunesGenerator.generateOasisDunes(map, h, gX, gZ,
+                        (int)(SIZE_X * spec.teeXFraction), (int)(SIZE_Z * 0.05f));
                 break;
             case FOREST_EDGE:
                 woodlandEdgeGenerator.generate(map, h, teeP, holeP);
@@ -289,11 +443,34 @@ public class ClassicGenerator implements ITerrainGenerator {
                 doglegRiverGenerator.generate(map, h, gX, gZ);
                 doglegRiverGenerator.placeCornerTrees(map, h, t);
                 break;
+            case SPIRE_VALLEY:
+                spireValleyGenerator.apply(map, h, gX, gZ);
+                break;
+            case BUDGIE_DOCKS:
+                budgieDocksGenerator.apply(map, h, gX, gZ, m, t);
+                break;
+            case BUSH_WORLD:
+                bushWorldGenerator.generate(map, h);
+                break;
             case NONE:
             default:
                 break;
         }
         PerfLog.log("archetype-specific generator", tArch);
+
+        // ── 50/50 horizontal flip for maps with fixed-orientation generators ──────
+        // BUDGIE_DOCKS and DOGLEG_RIVER are always generated in one canonical orientation
+        // (green right / tee right respectively). A seed-deterministic flip mirrors the
+        // entire map so both handedness variants appear without duplicating generator logic.
+        mapWasFlipped = false;
+        if (spec.terrainFeature == ArchetypeSpec.TerrainFeature.BUDGIE_DOCKS ||
+                spec.terrainFeature == ArchetypeSpec.TerrainFeature.DOGLEG_RIVER) {
+            if (new Random(data.getSeed() ^ 0x52F14A0BL).nextBoolean()) {
+                flipMapHorizontal(map, h, m, t, SIZE_X, SIZE_Z);
+                gX = SIZE_X - 1 - gX;
+                mapWasFlipped = true;
+            }
+        }
 
         float water = data.getWaterLevel();
 
@@ -324,7 +501,11 @@ public class ClassicGenerator implements ITerrainGenerator {
         PerfLog.log("smoothGreenBorders", tSmooth);
 
         long tCoast = PerfLog.now();
-        coastlineGenerator.applyFairwayWaterBuffer(map, h, water, 3.0f);
+        // BUDGIE_DOCKS: park sits at plazaH=0 with water at -0.5; the buffer would
+        // convert all park FAIRWAY cells to rough, so skip it for this archetype.
+        if (spec.terrainFeature != ArchetypeSpec.TerrainFeature.BUDGIE_DOCKS) {
+            coastlineGenerator.applyFairwayWaterBuffer(map, h, water, 3.0f);
+        }
         PerfLog.log("applyFairwayWaterBuffer", tCoast);
 
         long tStone = PerfLog.now();
@@ -353,6 +534,26 @@ public class ClassicGenerator implements ITerrainGenerator {
             PerfLog.log("applyMudPass", tMud);
         }
 
+        if (spec.flattenGreen) {
+            long tFlatten = PerfLog.now();
+            greenIsTiered = greenTierCount >= 2;
+            if (greenIsTiered) {
+                // Slope direction re-detected on partially-preserved terrain (getFinalRaw ran with reduced strength).
+                float[] slope = detectGreenSlope(h, gX, gZ, data.getGreenRadius());
+                applyTieredGreen(map, h, gX, gZ, slope[1], slope[2], greenTierCount);
+                Gdx.app.log("GreenTiers", greenTierCount + " tiers (pre-flatten slopeMag=" + String.format("%.3f", preFlattenSlopeMag) + ")");
+            } else {
+                flattenGreenSurface(map, h, gX, gZ);
+                Gdx.app.log("GreenTiers", "Flat (pre-flatten slopeMag=" + String.format("%.3f", preFlattenSlopeMag) + ")");
+            }
+            applyGreenUndulations(map, h, gX, gZ);
+            PerfLog.log("greenFlatten+undulations", tFlatten);
+        }
+
+        if (spec.terrainFeature == ArchetypeSpec.TerrainFeature.CENOTES) {
+            cenoteGenerator.applyCenoteGreen(map, h, gX, gZ, data.getGreenRadius(), data.getWaterLevel());
+        }
+
         long tTrees = PerfLog.now();
         finalizePositionsAndTrees(map, h, teeP, holeP, t, m, gX, gZ, water);
         PerfLog.log("finalizePositionsAndTrees", tTrees);
@@ -369,16 +570,76 @@ public class ClassicGenerator implements ITerrainGenerator {
                                             List<Tree> trees, List<Monolith> monoliths,
                                             int gX, int gZ, float water) {
         int SIZE_X = map.length, SIZE_Z = map[0].length;
-        int teeZ = (int) (SIZE_Z * 0.05f), teeX = (int)(SIZE_X * spec.teeXFraction);
+        int teeZ = (int) (SIZE_Z * 0.05f);
+        int rawTeeCell = (budgieDocksGenerator != null && budgieDocksGenerator.getCorrectedTeeCellX() >= 0)
+                ? budgieDocksGenerator.getCorrectedTeeCellX()
+                : (int)(SIZE_X * spec.teeXFraction);
+        int teeX = mapWasFlipped ? SIZE_X - 1 - rawTeeCell : rawTeeCell;
         teeP.set((teeX * SCALE) - (SIZE_X * SCALE / 2f), heights[teeX][teeZ] + 0.2f, (teeZ * SCALE) - (SIZE_Z * SCALE / 2f));
 
-        float randomAngle = rng.nextFloat() * MathUtils.PI * 2;
-        float randomDist  = rng.nextFloat() * (data.getGreenRadius() * 0.7f);
-        int flagX = MathUtils.clamp(gX + (int) (MathUtils.cos(randomAngle) * randomDist), 0, SIZE_X - 1);
-        int flagZ = MathUtils.clamp(gZ + (int) (MathUtils.sin(randomAngle) * randomDist), 0, SIZE_Z - 1);
-        holeP.set((flagX * SCALE) - (SIZE_X * SCALE / 2f), heights[flagX][flagZ], (flagZ * SCALE) - (SIZE_Z * SCALE / 2f));
+        final float MAX_PIN_SLOPE = 0.03f;
+        final int   PIN_ATTEMPTS  = 10;
+
+        // For CYPRESS_BAYOU par-3: bias the pin toward the direction from the tee
+        // through the obstruction tree, so the flag is "tucked behind" the tree
+        // rather than sitting in a direct straight-line fairway shot.
+        float preferredPinAngle = Float.NaN;
+        if (spec.terrainFeature == ArchetypeSpec.TerrainFeature.CYPRESS_BAYOU && data.getPar() == 3) {
+            int ox = cypressBayouGenerator.getObstructionTreeX();
+            int oz = cypressBayouGenerator.getObstructionTreeZ();
+            if (ox >= 0 && oz >= 0) {
+                // Angle from tee toward the obstruction tree in the XZ grid plane
+                preferredPinAngle = MathUtils.atan2(oz - teeZ, ox - teeX);
+            }
+        }
+
+        int   bestFlagX = gX, bestFlagZ = gZ;
+        float bestSlope = Float.MAX_VALUE;
+
+        for (int attempt = 0; attempt < PIN_ATTEMPTS; attempt++) {
+            float angle;
+            if (Float.isNaN(preferredPinAngle)) {
+                angle = rng.nextFloat() * MathUtils.PI * 2;
+            } else if (attempt == 0) {
+                // Seed the first candidate exactly on the tee→tree sightline so there
+                // is always at least one guaranteed-occluded position in the pool.
+                angle = preferredPinAngle;
+            } else {
+                // ±25° spread — the lateral offset at the green stays within the
+                // foliage shadow (radius 7.2 cells) of the obstruction tree at all
+                // valid par-3 Cypress Bayou distances (230–268 yards).
+                angle = preferredPinAngle + (rng.nextFloat() - 0.5f) * MathUtils.degRad * 50f;
+            }
+            float dist  = rng.nextFloat() * (data.getGreenRadius() * spec.maxHoleFraction);
+            int   cx    = MathUtils.clamp(gX + (int)(MathUtils.cos(angle) * dist), 1, SIZE_X - 2);
+            int   cz    = MathUtils.clamp(gZ + (int)(MathUtils.sin(angle) * dist), 1, SIZE_Z - 2);
+
+            // Central-difference gradient magnitude (height units per cell = % slope)
+            float gx    = (heights[cx + 1][cz] - heights[cx - 1][cz]) * 0.5f;
+            float gz    = (heights[cx][cz + 1] - heights[cx][cz - 1]) * 0.5f;
+            float slope = (float) Math.sqrt(gx * gx + gz * gz);
+
+            if (slope < bestSlope) {
+                bestSlope = slope;
+                bestFlagX = cx;
+                bestFlagZ = cz;
+            }
+            if (slope <= MAX_PIN_SLOPE) {
+                Gdx.app.log("PinPlacement", "Legal pin on attempt " + (attempt + 1) + ", slope=" + String.format("%.3f", slope));
+                break;
+            }
+        }
+
+        if (bestSlope > MAX_PIN_SLOPE) {
+            Gdx.app.log("PinPlacement", "No legal pin after " + PIN_ATTEMPTS + " attempts, flattest slope=" + String.format("%.3f", bestSlope));
+        }
+
+        holeP.set((bestFlagX * SCALE) - (SIZE_X * SCALE / 2f), heights[bestFlagX][bestFlagZ], (bestFlagZ * SCALE) - (SIZE_Z * SCALE / 2f));
 
         treePlacer.place(map, heights, trees, teeZ, teeX, water, gX, gZ);
+        if (bushWorldGenerator != null) {
+            bushWorldGenerator.placeHotspotTrees(map, heights, trees, teeX);
+        }
     }
 
     private void generateMonolithPlains(Terrain.TerrainType[][] map, float[][] heights, List<Monolith> monoliths, int gX, int gZ) {
@@ -398,6 +659,28 @@ public class ClassicGenerator implements ITerrainGenerator {
                 monoliths.add(new Monolith((x * SCALE) - (SIZE_X * SCALE / 2f), heights[x][z] - MONOLITH_UNDERGROUND_OFFSET, (z * SCALE) - (SIZE_Z * SCALE / 2f), 2.0f, 18.0f, 8.0f, rng.nextFloat() * 360f));
             }
         }
+    }
+
+    /**
+     * Mirrors the map, heights, monoliths, and trees horizontally (across the centre X axis).
+     * Called for BUDGIE_DOCKS and DOGLEG_RIVER to produce two handedness variants from a
+     * single canonical generator orientation. All subsequent passes (bunkers, trees, etc.)
+     * run on the already-flipped terrain so they naturally land in the correct positions.
+     */
+    private void flipMapHorizontal(Terrain.TerrainType[][] map, float[][] heights,
+                                    List<Monolith> monoliths, List<Tree> trees,
+                                    int SIZE_X, int SIZE_Z) {
+        for (int x = 0; x < SIZE_X / 2; x++) {
+            int mx = SIZE_X - 1 - x;
+            for (int z = 0; z < SIZE_Z; z++) {
+                Terrain.TerrainType tmp = map[x][z]; map[x][z] = map[mx][z]; map[mx][z] = tmp;
+                float th = heights[x][z]; heights[x][z] = heights[mx][z]; heights[mx][z] = th;
+            }
+        }
+        // Mirror world X of all objects placed by the archetype generator.
+        // Each class rebuilds its ModelInstance.transform so the rendered mesh moves too.
+        for (Monolith mo : monoliths) mo.flipX();
+        for (Tree    tr : trees)     tr.flipX();
     }
 
     private void applyPathOffset(Terrain.TerrainType[][] map, float[][] heights, float amount, boolean[][] greenBuffer) {
@@ -460,9 +743,13 @@ public class ClassicGenerator implements ITerrainGenerator {
         return buffer;
     }
 
-    private float getFinalRaw(float dG, float pR, float rH) {
+    private float getFinalRaw(float dG, float pR, float rH, int tierCount) {
         float t = MathUtils.clamp(dG / pR, 0f, 1f);
-        return MathUtils.lerp(data.getGreenHeight(), rH, (float) Math.pow(TerrainUtils.smoothstep(t), 2));
+        float blend = (float) Math.pow(TerrainUtils.smoothstep(t), 2);
+        // flattenStrength=1 → full pull to greenHeight (flat green); lower values preserve natural slope for tiers.
+        float flattenStrength = tierCount == 3 ? 0.15f : tierCount == 2 ? 0.35f : 1.0f;
+        float fullyFlattened = MathUtils.lerp(data.getGreenHeight(), rH, blend);
+        return MathUtils.lerp(fullyFlattened, rH, 1f - flattenStrength);
     }
 
     private boolean[][] getPathMask(Terrain.TerrainType[][] map) {
@@ -540,5 +827,278 @@ public class ClassicGenerator implements ITerrainGenerator {
             }
             default -> (MathUtils.sin(wX * freq) * 2.0f + MathUtils.cos(wZ * freq * 0.6f) * 1.7f) * und * maxH;
         };
+    }
+
+    /** Samples 8 compass points at {@code sampleR} from the green centre to find the dominant hillside direction. */
+    private float[] detectGreenSlope(float[][] h, int gX, int gZ, float sampleR) {
+        int   SIZE_X  = h.length, SIZE_Z = h[0].length;
+        float slopeX = 0f, slopeZ = 0f;
+        for (int i = 0; i < 8; i++) {
+            float ang = i * MathUtils.PI / 4f;
+            int sx = MathUtils.clamp((int)(gX + MathUtils.cos(ang) * sampleR), 0, SIZE_X - 1);
+            int sz = MathUtils.clamp((int)(gZ + MathUtils.sin(ang) * sampleR), 0, SIZE_Z - 1);
+            slopeX += MathUtils.cos(ang) * h[sx][sz];
+            slopeZ += MathUtils.sin(ang) * h[sx][sz];
+        }
+        slopeX /= 8f;
+        slopeZ /= 8f;
+        float slopeMag = (float) Math.sqrt(slopeX * slopeX + slopeZ * slopeZ);
+        float nx = slopeMag > 0.01f ? slopeX / slopeMag : 1f;
+        float nz = slopeMag > 0.01f ? slopeZ / slopeMag : 0f;
+        return new float[]{ slopeMag, nx, nz };
+    }
+
+    /** Standard single-level flatten: snaps GREEN cells to greenH, blends surroundings back to natural terrain. */
+    private void flattenGreenSurface(Terrain.TerrainType[][] map, float[][] h, int gX, int gZ) {
+        float greenH      = data.getGreenHeight();
+        float greenR      = data.getGreenRadius();
+        float falloffEdge = greenR * 2.0f;
+        int   SIZE_X      = map.length, SIZE_Z = map[0].length;
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                if (map[x][z] == Terrain.TerrainType.GREEN) {
+                    h[x][z] = greenH;
+                } else {
+                    float dist = (float) Math.sqrt((x - gX) * (x - gX) + (z - gZ) * (z - gZ));
+                    if (dist < falloffEdge) {
+                        float t = TerrainUtils.smoothstep(MathUtils.clamp((dist - greenR) / greenR, 0f, 1f));
+                        h[x][z] = MathUtils.lerp(greenH, h[x][z], t);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Carves GREEN cells into N flat terraces that follow the natural hillside.
+     *
+     * Unlike flattenGreenSurface, the surrounding terrain is left completely untouched.
+     * Tier heights are derived from the actual average heights of the green cells in each
+     * tier zone, so the platforms sit naturally on the hillside rather than fighting it.
+     * A smoothstep ramp with an organic sine-warped boundary connects adjacent tiers.
+     * A small radial fade in the outer 15% of the green eases the edge into natural terrain.
+     */
+    private void applyTieredGreen(Terrain.TerrainType[][] map, float[][] h,
+                                   int gX, int gZ, float nx, float nz, int tiers) {
+        float greenR         = data.getGreenRadius();
+        final float TRANS_W  = 7.0f;
+        final float WARP_AMP = 5.5f;
+        final float WARP_FREQ = 0.11f;
+        int SIZE_X = map.length, SIZE_Z = map[0].length;
+
+        float[] warpPhases = new float[tiers - 1];
+        for (int i = 0; i < warpPhases.length; i++) warpPhases[i] = rng.nextFloat() * MathUtils.PI2;
+
+        // ── Pass 1: find projection range of all GREEN cells ──────────────
+        float minProj = Float.MAX_VALUE, maxProj = -Float.MAX_VALUE;
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                if (map[x][z] != Terrain.TerrainType.GREEN) continue;
+                float proj = (x - gX) * nx + (z - gZ) * nz;
+                if (proj < minProj) minProj = proj;
+                if (proj > maxProj) maxProj = proj;
+            }
+        }
+        if (maxProj - minProj < 1f) return;
+
+        // Evenly-spaced tier boundaries along the slope direction.
+        float[] boundaries = new float[tiers - 1];
+        for (int i = 0; i < boundaries.length; i++)
+            boundaries[i] = minProj + (maxProj - minProj) * (i + 1f) / tiers;
+
+        // ── Pass 2: average height per tier (excluding transition zones) ──
+        float[] tierSum = new float[tiers];
+        int[]   tierCnt = new int[tiers];
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                if (map[x][z] != Terrain.TerrainType.GREEN) continue;
+                float proj = (x - gX) * nx + (z - gZ) * nz;
+                float perp = (x - gX) * (-nz) + (z - gZ) * nx;
+                int tier = getTierIndex(proj, perp, boundaries, WARP_AMP, WARP_FREQ, warpPhases, TRANS_W);
+                if (tier >= 0) { tierSum[tier] += h[x][z]; tierCnt[tier]++; }
+            }
+        }
+        float[] tierHeights = new float[tiers];
+        for (int i = 0; i < tiers; i++)
+            tierHeights[i] = tierCnt[i] > 0 ? tierSum[i] / tierCnt[i] : data.getGreenHeight();
+
+        // Log raw averages before any adjustment (useful for diagnosing floor/gap behaviour).
+        StringBuilder rawSb = new StringBuilder("raw tier averages: ");
+        for (int i = 0; i < tiers; i++) rawSb.append(String.format("%.2f", tierHeights[i])).append(i < tiers-1 ? " / " : "");
+        Gdx.app.log("GreenTiers", rawSb.toString());
+
+        // ── Water floor: lift all tiers uniformly so the lowest is never within 2 units of water.
+        // This guards against undulations (halved scale ≈ ±1.5 max) pulling the bottom tier under.
+        float minTierH = Float.MAX_VALUE;
+        for (float th : tierHeights) minTierH = Math.min(minTierH, th);
+        float waterFloor = data.getWaterLevel() + 2.0f;
+        if (minTierH < waterFloor) {
+            float lift = waterFloor - minTierH;
+            for (int i = 0; i < tiers; i++) tierHeights[i] += lift;
+        }
+
+        // ── Gap clamping: anchor-lower pass (bottom-to-top), only the upper tier moves.
+        // The mid-point approach used previously moved both endpoints, causing each
+        // subsequent pair correction to re-expand the gap in the already-fixed pair above.
+        final float MIN_TIER_GAP = 0.5f;
+        final float MAX_TIER_GAP = 1.0f;
+        for (int i = 0; i < tiers - 1; i++) {
+            float gap  = tierHeights[i + 1] - tierHeights[i];
+            float sign = gap >= 0 ? 1f : -1f;
+            tierHeights[i + 1] = tierHeights[i] + sign * MathUtils.clamp(Math.abs(gap), MIN_TIER_GAP, MAX_TIER_GAP);
+        }
+
+        StringBuilder sb = new StringBuilder(tiers + " tiers — heights: ");
+        for (int i = 0; i < tiers; i++) sb.append(String.format("%.2f", tierHeights[i])).append(i < tiers-1 ? " / " : "");
+        Gdx.app.log("GreenTiers", sb.toString());
+
+        // ── Pass 3 + 4: unified distance-based height blend ──────────────────
+        // Both FRINGE cells and adjacent outer (ROUGH/FAIRWAY/SAND) cells use the
+        // same metric — distance to nearest GREEN cell, normalised by totalBlend —
+        // so the blend is continuous across the fringe/outer boundary (no cliff/moat).
+        //
+        // totalBlend controls how far the transition extends beyond the green edge:
+        //   fringeW        ≈ greenR/10 — the strict FRINGE band
+        //   greenR * 0.4f  — additional blend into adjacent rough/fairway
+        // At minDistToGreen=0 (green boundary): edgeFade=0 → fully tierH
+        // At minDistToGreen=totalBlend (outer edge): edgeFade=1 → fully natural
+        float fringeW    = greenR / 10f;
+        float totalBlend = greenR * 1.0f;   // total transition radius (fringe + outer blend)
+        int   searchR    = (int)(totalBlend + 2);
+
+        // Pass 3: GREEN and FRINGE cells
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                boolean isGreen  = map[x][z] == Terrain.TerrainType.GREEN;
+                boolean isFringe = map[x][z] == Terrain.TerrainType.FRINGE;
+                if (!isGreen && !isFringe) continue;
+
+                float proj  = (x - gX) * nx + (z - gZ) * nz;
+                float perp  = (x - gX) * (-nz) + (z - gZ) * nx;
+                float tierH = computeBlendedTierHeight(proj, perp, boundaries, tierHeights,
+                                                       WARP_AMP, WARP_FREQ, warpPhases, TRANS_W);
+                if (isGreen) {
+                    h[x][z] = tierH;
+                } else {
+                    // Find distance to nearest GREEN cell; cap at totalBlend.
+                    float minDist = totalBlend;
+                    outer:
+                    for (int dx = -searchR; dx <= searchR; dx++) {
+                        for (int dz = -searchR; dz <= searchR; dz++) {
+                            int sx = x + dx, sz = z + dz;
+                            if (sx < 0 || sx >= SIZE_X || sz < 0 || sz >= SIZE_Z) continue;
+                            if (map[sx][sz] == Terrain.TerrainType.GREEN) {
+                                float d = (float) Math.sqrt(dx * dx + dz * dz);
+                                if (d < minDist) { minDist = d; }
+                                if (minDist <= 1f) break outer;
+                            }
+                        }
+                    }
+                    float edgeFade = TerrainUtils.smoothstep(MathUtils.clamp(minDist / totalBlend, 0f, 1f));
+                    h[x][z] = MathUtils.lerp(tierH, h[x][z], edgeFade);
+                }
+            }
+        }
+
+        // Pass 4: outer non-green cells within totalBlend of the green boundary.
+        // Same formula as the FRINGE branch above — minDistToGreen / totalBlend —
+        // so there is no step at the fringe/outer seam.
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                if (map[x][z] == Terrain.TerrainType.GREEN || map[x][z] == Terrain.TerrainType.FRINGE) continue;
+                float dist = (float) Math.sqrt((x - gX) * (x - gX) + (z - gZ) * (z - gZ));
+                // Generous early-out: actual smooth cutoff is minDistToGreen >= totalBlend below.
+                // The extra fringeW margin ensures irregular green shapes don't get clipped.
+                if (dist >= greenR + totalBlend + fringeW + 2) continue;
+
+                float minDistToGreen = totalBlend;
+                outerSearch:
+                for (int dx = -searchR; dx <= searchR; dx++) {
+                    for (int dz = -searchR; dz <= searchR; dz++) {
+                        int sx = x + dx, sz = z + dz;
+                        if (sx < 0 || sx >= SIZE_X || sz < 0 || sz >= SIZE_Z) continue;
+                        if (map[sx][sz] == Terrain.TerrainType.GREEN) {
+                            float d = (float) Math.sqrt(dx * dx + dz * dz);
+                            if (d < minDistToGreen) {
+                                minDistToGreen = d;
+                                if (minDistToGreen <= 1f) break outerSearch;
+                            }
+                        }
+                    }
+                }
+                if (minDistToGreen >= totalBlend) continue;
+
+                float proj  = (x - gX) * nx + (z - gZ) * nz;
+                float perp  = (x - gX) * (-nz) + (z - gZ) * nx;
+                float tierH = computeBlendedTierHeight(proj, perp, boundaries, tierHeights, WARP_AMP, WARP_FREQ, warpPhases, TRANS_W);
+                float edgeFade = TerrainUtils.smoothstep(MathUtils.clamp(minDistToGreen / totalBlend, 0f, 1f));
+                h[x][z] = MathUtils.lerp(tierH, h[x][z], edgeFade);
+            }
+        }
+    }
+
+    /** Returns the tier index (0..N-1) for a cell, or -1 if the cell is in a transition zone. */
+    private int getTierIndex(float proj, float perp, float[] boundaries,
+                              float warpAmp, float warpFreq, float[] warpPhases, float transW) {
+        float half = transW * 0.5f;
+        int tier = 0;
+        for (int i = 0; i < boundaries.length; i++) {
+            float wb = boundaries[i] + warpAmp * MathUtils.sin(perp * warpFreq + warpPhases[i]);
+            if (proj < wb - half) break;      // clearly below this boundary — stay in current tier
+            if (proj < wb + half) return -1;  // in transition zone
+            tier = i + 1;                     // clearly above — advance to next tier
+        }
+        return tier;
+    }
+
+    /** Returns the smoothly-blended height for a cell, handling N-tier transitions with organic warped boundaries. */
+    private float computeBlendedTierHeight(float proj, float perp, float[] boundaries,
+                                            float[] tierHeights, float warpAmp, float warpFreq,
+                                            float[] warpPhases, float transW) {
+        float half = transW * 0.5f;
+        for (int i = 0; i < boundaries.length; i++) {
+            float wb = boundaries[i] + warpAmp * MathUtils.sin(perp * warpFreq + warpPhases[i]);
+            if (proj < wb - half) return tierHeights[i];
+            if (proj < wb + half) {
+                float t = TerrainUtils.smoothstep((proj - (wb - half)) / transW);
+                return MathUtils.lerp(tierHeights[i], tierHeights[i + 1], t);
+            }
+        }
+        return tierHeights[tierHeights.length - 1];
+    }
+
+    /**
+     * Re-applies the green surface undulations (4-wave interference + tilt) to GREEN cells only,
+     * after the flatten pass has reset them to a level base. The same wave parameters used in
+     * generateHeightMap are reused so the surface texture is consistent with the surrounding fringe.
+     */
+    private void applyGreenUndulations(Terrain.TerrainType[][] map, float[][] h, int gX, int gZ) {
+        float scale = greenIsTiered ? greenUndulationScale * 0.5f : greenUndulationScale;
+        for (int x = 0; x < map.length; x++) {
+            for (int z = 0; z < map[0].length; z++) {
+                if (map[x][z] != Terrain.TerrainType.GREEN) continue;
+                float distGreen = (float) Math.sqrt((x - gX) * (x - gX) + (z - gZ) * (z - gZ));
+                float mask = (float) Math.pow(1.0f - MathUtils.clamp(distGreen / 94.0f, 0f, 1f), 4.0f);
+                float tilt = (x - gX) * greenTiltDx + (z - gZ) * greenTiltDz;
+                h[x][z] += (GreenHelper.calculateUndulation(x, z, greenWaveAngles, greenWaveOffsets, greenWaveFreqs, greenWaveAmps) * scale + tilt) * mask;
+            }
+        }
+    }
+
+    /** Logs min/max/spread of heights on GREEN cells — used to verify the flatten pass. */
+    private void logGreenHeights(String tag, Terrain.TerrainType[][] map, float[][] h) {
+        float min = Float.MAX_VALUE, max = -Float.MAX_VALUE;
+        int count = 0;
+        for (int x = 0; x < map.length; x++) {
+            for (int z = 0; z < map[0].length; z++) {
+                if (map[x][z] == Terrain.TerrainType.GREEN) {
+                    if (h[x][z] < min) min = h[x][z];
+                    if (h[x][z] > max) max = h[x][z];
+                    count++;
+                }
+            }
+        }
+        Gdx.app.log("GREEN_FLATTEN", String.format("[%s] cells=%d  min=%.2f  max=%.2f  spread=%.2f  greenH=%.2f",
+                tag, count, min, max, max - min, data.getGreenHeight()));
     }
 }

@@ -26,7 +26,7 @@ public class GameConfig {
     }
 
     public enum Difficulty {
-        NOVICE(0.14f), INTERMEDIATE(0.17f), ADVANCED(0.20f), SCRATCH(0.21f), PRO(0.22f), TOUR_PRO(0.24f);
+        NOVICE(0.14f), INTERMEDIATE(0.17f), ADVANCED(0.20f), SCRATCH(0.14f), PRO(0.155f), TOUR_PRO(0.17f);
         public final float needleSpeedMult;
 
         Difficulty(float s) {
@@ -57,11 +57,13 @@ public class GameConfig {
     public void cycleDifficulty() {
         difficulty = Difficulty.values()[(difficulty.ordinal() + 1) % Difficulty.values().length];
         if (difficulty.requiresNewSwing()) swingModeNew = true;
+        else swingModeNew = false;
     }
 
     public void setDifficulty(Difficulty diff) {
         difficulty = diff;
         if (difficulty.requiresNewSwing()) swingModeNew = true;
+        else swingModeNew = false;
     }
 
     public void cycleCamera() {

@@ -50,8 +50,8 @@ android {
         applicationId "com.gearygolf.golf"
         minSdk 24
         targetSdk 36
-        versionCode 32
-        versionName "32 - mark landscape feature as not required"
+        versionCode 34
+        versionName "34 - spin/bounce tweak, tiered greens"
 
         // Read secrets from android/key.properties (gitignored — never commit that file).
         def keyProps = new Properties()

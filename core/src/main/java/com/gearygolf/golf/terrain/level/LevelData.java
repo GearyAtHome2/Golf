@@ -43,6 +43,7 @@ public class LevelData {
                 .wiggle(0.05f, 0.15f).islands(0.25f).fairway(49f, 0f).cohesion(1.3f)
                 .bunkers(2, 5, 2.3f)
                 .par345(260, 320, 450, 690, 730, 950)
+                .flattenGreen()
         ),
 
         RAZORBACK_RIDGE(new ArchetypeSpec()
@@ -103,7 +104,7 @@ public class LevelData {
                 .bunkers(1, 2, 0.8f)
                 .distance(370, 450)
                 .par(4)
-                .useCliffElevation()
+                .useCliffElevation().flattenGreen()
         ),
 
         REDWOOD_FOREST(new ArchetypeSpec()
@@ -118,6 +119,7 @@ public class LevelData {
                 .fairway(45f, 25f).islands(0f).wiggle(0.06f, 0.02f).cohesion(0.95f)
                 .distance(550, 750)
                 .par(5)
+                .flattenGreen()
         ),
 
         CRATER_FIELDS(new ArchetypeSpec()
@@ -128,23 +130,24 @@ public class LevelData {
                 .teeH(8f, 0f).greenH(12f, 0f)
                 .wind(3.5f, 12f)
                 .treeH(8f, 0f).trees(0.10f, 3f, 0.6f)
-                .terrain(0.06f, 12f)
-                .fairway(50f, 0f).undulation(0.28f).wiggle(0.1f, 0.08f).islands(0.4f).cohesion(0.9f)
+                .terrain(0.06f, 9f)
+                .fairway(50f, 0f).undulation(0.28f).fairwayNoiseSuppression(0.15f).wiggle(0.1f, 0.08f).islands(0.4f).cohesion(0.9f)
                 .par45(500, 600, 690, 810)
-                .feature(ArchetypeSpec.TerrainFeature.CRATERS).waterLevel(-10f)
+                .feature(ArchetypeSpec.TerrainFeature.CRATERS).waterLevel(-10f).flattenGreen()
         ),
 
         PLUNGE_CENOTES(new ArchetypeSpec()
                 .algo(TerrainAlgorithm.SMOOTH_SINE)
                 .treeScheme(TreeScheme.BIRCH)
                 .difficulty(3f)
-                .teeH(5f, 5f).greenH(0f, 0f)
+                .teeH(12f, 5f).greenH(7f, 0f)
                 .wind(4f, 8f)
                 .treeH(4f, 2f).trees(0.13f, 3f, 0.5f)
                 .terrain(0.02f, 4f)
                 .fairway(35f, 0f).wiggle(0.1f, 0.1f)
                 .distance(480, 580)
                 .par(4)
+                .maxHoleFraction(0.5f)              // pin within inner 50% radius of green
                 .feature(ArchetypeSpec.TerrainFeature.CENOTES).waterLevel(-8f)
         ),
 
@@ -166,17 +169,20 @@ public class LevelData {
         // ── Challenging ───────────────────────────────────────────────────────
 
         BUSH_WORLD(new ArchetypeSpec()
-                .algo(TerrainAlgorithm.SMOOTH_SINE).algoAlt(TerrainAlgorithm.MULTI_WAVE)
+                .algo(TerrainAlgorithm.MULTI_WAVE)
                 .treeScheme(TreeScheme.OAK).treeSchemeAlt(TreeScheme.AUTUMN_MAPLE)
-                .roughDeepCover(2.0f)
+                .mudHeight(-99f)
+                .waterLevel(-20f)
+                .roughDeepCover(1.5f)
                 .difficulty(3f)
-                .wind(1.5f, 10f)
-                .treeH(6f, 0f).trees(0.82f, 3f, 0.5f)
-                .terrain(0.045f, 7f)
-                .fairway(35f, 0f).wiggle(0.4f, 0.3f).islands(0.7f).cohesion(0.42f)
+                .wind(0.5f, 1.5f)
+                .treeH(6f, 3f).trees(0.41f, 3f, 0.5f)
+                .terrain(0.045f, 5f)
+                .fairway(90f, 40f).wiggle(0.3f, 0f).islands(0.15f).cohesion(0.75f)
                 .bunkers(1, 1, 2.2f)
-                .par45(580, 680, 750, 860)
-                .bushDensityFalloff()
+                .treeScale(0.5f, 1.0f)
+                .par45(500, 555, 685, 720)
+                .feature(ArchetypeSpec.TerrainFeature.BUSH_WORLD)
         ),
 
         SHADOW_CANYON(new ArchetypeSpec()
@@ -203,7 +209,7 @@ public class LevelData {
                 .fairway(60f, 0f).undulation(0.9f).wiggle(0.05f, 0.1f).islands(0.25f).cohesion(1.3f)
                 .bunkers(1, 4, 2.5f, 1.0f)
                 .par45(600, 660, 720, 800)
-                .waterLevel(-2f).spawnMonoliths()
+                .waterLevel(-2f).spawnMonoliths().flattenGreen()
         ),
 
         MOGUL_HIGHLANDS(new ArchetypeSpec()
@@ -218,7 +224,7 @@ public class LevelData {
                 .fairway(40f, 27f).undulation(0.2f).wiggle(0.16f, 0.08f).islands(0.3f).cohesion(0.6f)
                 .bunkers(1, 1, 3.5f)
                 .par45(600, 660, 720, 750)
-                .useMogulNoise()
+                .useMogulNoise().flattenGreen()
         ),
 
         WETLANDS(new ArchetypeSpec()
@@ -236,6 +242,7 @@ public class LevelData {
                 .distance(230, 345)
                 .par(3)
                 .greenSize(21f, 25f)
+                .flattenGreen()
         ),
 
         BIG_GRAPE_VINEYARDS(new ArchetypeSpec()
@@ -252,7 +259,7 @@ public class LevelData {
                 .distance(520, 660)
                 .par(4)
                 .feature(ArchetypeSpec.TerrainFeature.VINEYARDS).cardinalWaveAngles()
-                .treeStrategy(ArchetypeSpec.TreeStrategy.VINEYARD)
+                .treeStrategy(ArchetypeSpec.TreeStrategy.VINEYARD).flattenGreen()
         ),
 
         CLIPPERTON_ROCK(new ArchetypeSpec()
@@ -266,8 +273,9 @@ public class LevelData {
                 .treeH(11.5f, 2f).trees(0.4f, 4.2f, 0.5f)
                 .terrain(0.06f, 4f)
                 .fairway(50f, 0f).undulation(0.2f).wiggle(0.5f, 0.1f).cohesion(1.0f)
-                .distance(450, 500)
+                .distance(486, 540)
                 .mapWidth(-1)   // terrain grid width matches hole distance
+                .greenXOffsetMax(0.03f)  // keep green near centre so ring stays on-map
                 .par(4)
                 .feature(ArchetypeSpec.TerrainFeature.CLIPPERTON_ROCK).waterLevel(0f)
         ),
@@ -280,17 +288,17 @@ public class LevelData {
                 .treeScheme(TreeScheme.ACACIA).treeSchemeAlt(TreeScheme.PALM)
                 .roughDeepCover(0.5f)
                 .difficulty(3f)
-                .teeH(5f, 0f).greenH(12f, 8f)
+                .teeH(7f, 5f).greenH(13f, 6f).waterLevel(0f)
                 .wind(3.5f, 6f)
                 .treeH(13.5f, 4f).trees(0.4f, 4.2f, 0.5f)
                 .terrain(0.04f, 8f)
                 .fairway(56f, 0f).wiggle(0.15f, 0.1f).islands(0.2f).cohesion(0.5f)
-                .distance(220, 330)
+                .distance(160, 230)
                 .par(3)
                 .greenSize(20f, 24f)
                 .undulation(1.8f)
                 .feature(ArchetypeSpec.TerrainFeature.OASIS_DUNES)
-                .treeStrategy(ArchetypeSpec.TreeStrategy.OASIS).greenHmapRadius(0.44f)
+                .treeStrategy(ArchetypeSpec.TreeStrategy.OASIS).greenHmapRadius(0.44f).flattenGreen()
         ),
 
         STONE_RUN(new ArchetypeSpec()
@@ -307,6 +315,7 @@ public class LevelData {
                 .par45(600, 700, 860, 1150)
                 .greenSize(29f, 32f)
                 .undulation(0.3f)
+                .flattenGreen()
                 .feature(ArchetypeSpec.TerrainFeature.STONE_RUN)
         ),
         WOODLAND_EDGE(new ArchetypeSpec()
@@ -324,7 +333,7 @@ public class LevelData {
                 .par(3)
                 .greenSize(18f, 22f)
                 .undulation(0.2f)
-                .feature(ArchetypeSpec.TerrainFeature.FOREST_EDGE).teeTreeBuffer(20, 5)
+                .feature(ArchetypeSpec.TerrainFeature.FOREST_EDGE).teeTreeBuffer(20, 5).flattenGreen()
         ),
         CYPRESS_BAYOU(new ArchetypeSpec()
                 .algo(TerrainAlgorithm.MULTI_WAVE)
@@ -338,7 +347,7 @@ public class LevelData {
                 .terrain(0.05f, 1.4f)
                 .fairway(42f, 20f).undulation(0.9f).wiggle(0.28f, 0.12f)
                 .bunkers(0, 0, 0f)
-                .par34(260, 320, 480, 690)
+                .par34(230, 268, 480, 690)
                 .greenSize(28f, 34f)
                 .deepRough(14f)
                 .feature(ArchetypeSpec.TerrainFeature.CYPRESS_BAYOU).waterLevel(0f)
@@ -385,7 +394,7 @@ public class LevelData {
                 .terrain(0.03f, 6f)
                 .fairway(50f, 0f).wiggle(0.1f, 0.05f)
                 .bunkers(3, 5, 2.0f)
-                .distance(500, 625)
+                .distance(380, 460)
                 .par(4)
                 .greenSize(20f, 24f)
                 .undulation(0.4f)
@@ -425,7 +434,7 @@ public class LevelData {
                 .treeScheme(TreeScheme.OAK).treeSchemeAlt(TreeScheme.BIRCH)
                 .mudHeight(-99f)
                 .roughDeepCover(1.2f)
-                .difficulty(5f)
+                .difficulty(3.2f)
                 .teeH(2.5f, 0.5f).greenH(2.5f, 0.5f)
                 .wind(2f, 5f)
                 .treeH(10f, 3f).trees(0.10f, 3f, 0.5f)
@@ -440,6 +449,60 @@ public class LevelData {
                 .greenXFraction(0.12f)
                 .waterLevel(1.0f)
                 .feature(ArchetypeSpec.TerrainFeature.DOGLEG_RIVER)
+                .skipFairway()
+        ),
+
+        // ── Spire Valley — narrowing valley with stone spires on the fairway floor ──
+        // SpireValleyGenerator overrides the heightmap entirely: valley walls close
+        // from wider-than-map at the tee to 0.5×map at the green; one occluding spire
+        // forces a draw/fade; 4–6 flanking spires add visual drama; the green sits on
+        // a hump with a semicircular ridge behind. No bunkers; very sparse trees.
+        SPIRE_VALLEY(new ArchetypeSpec()
+                .algo(TerrainAlgorithm.MULTI_WAVE)
+                .treeScheme(TreeScheme.FIR)
+                .mudHeight(-99f)
+                .roughDeepCover(1.2f)
+                .difficulty(4f)
+                .teeH(3f, 0f).greenH(8f, 0f)  // generator adds hump; green ends up ~12–14 above tee
+                .wind(2f, 4f)
+                .treeH(7f, 1f).trees(0.04f, 2.5f, 0.4f)  // very sparse — open valley feel
+                .terrain(0.07f, 4f)
+                .fairway(50f, 0f).wiggle(0.08f, 0.04f).undulation(0.4f).cohesion(1.0f)
+                .bunkers(0, 0, 0f)
+                .distance(340, 375)
+                .par(3)
+                .greenSize(24f, 29f)
+                .waterLevel(-8f)
+                .greenXFraction(0.5f)  // force green to map centre-X so it sits at the valley floor, not the wall
+                .maxHoleFraction(0.3f) // pin stays near centre so the bowl reward is reachable
+                .feature(ArchetypeSpec.TerrainFeature.SPIRE_VALLEY)
+                .skipFairway()
+        ),
+
+        // ── Budgie Docks — urban rooftop par 4 in a Canary Wharf-style financial district ──
+        // BudgieDocksGenerator overrides the entire heightmap: flat STONE plaza, a park-strip
+        // fairway, grid roads with camber, buildings as Monoliths, and the tee perched 40–50u
+        // up on a skyscraper roof. Park from ~300–500y from tee; green ~600y from tee.
+        // SIZE_Z = distance ~750; teeZ = SIZE_Z*0.05 ≈ 37; greenZ = SIZE_Z*0.85 ≈ 638.
+        BUDGIE_DOCKS(new ArchetypeSpec()
+                .algo(TerrainAlgorithm.MULTI_WAVE)
+                .treeScheme(TreeScheme.OAK)
+                .mudHeight(-99f)
+                .roughDeepCover(0.0f)
+                .difficulty(5f)
+                .teeH(45f, 5f).greenH(1f, 0f)   // tee 40–50u elevated; green at plaza level
+                .wind(2.5f, 4.5f)
+                .treeH(8f, 2f).trees(0.04f, 2f, 0.3f)
+                .terrain(0f, 0f).undulation(0f)  // generator overrides heights; no noise needed
+                .fairway(50f, 0f).wiggle(0f, 0f).cohesion(1f)
+                .bunkers(0, 0, 0f)
+                .distance(622, 858)              // SIZE_Z ≈ 825; tee-to-green ≈ 660y
+                .mapWidth(280)
+                .par45(530, 635,791, 888)
+                .greenSize(22f, 27f)
+                .waterLevel(-5f)
+                .greenXFraction(0.7f)            // 0.7 = consistently off-centre; keeps N-S roads clear of the green
+                .feature(ArchetypeSpec.TerrainFeature.BUDGIE_DOCKS)
                 .skipFairway()
         );
 

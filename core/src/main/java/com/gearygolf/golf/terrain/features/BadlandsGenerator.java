@@ -37,8 +37,10 @@ public class BadlandsGenerator {
     private final float wobbleAmp;
     private final float wobbleFreq;
 
-    private static final float MAIN_HALF_WIDTH  = 0.75f; // ~1-2 tile wide main crack
-    private static final float MICRO_HALF_WIDTH = 0.5f;  // 1 tile wide micro-crack
+    private static final float MAIN_HALF_WIDTH  = 2.5f;  // ~5 tiles total width
+    private static final float MICRO_HALF_WIDTH = 1.0f;  // ~2 tiles micro-crack
+    /** Fraction of halfWidth that slopes from full depth to zero. */
+    private static final float WALL_SLOPE_FRAC  = 0.5f;  // outer 50% of width slopes
 
     // 8 randomly-rotated sinusoids for stone patch noise
     private final float[] stoneAngles = new float[8];
@@ -53,7 +55,7 @@ public class BadlandsGenerator {
         nodeCount        = 2 + rng.nextInt(2);
         connectRadius    = 150f + rng.nextFloat() * 25f;
         fissureHalfWidth = 2f + rng.nextFloat() * 2f;
-        fissureDepth     = 2f + rng.nextFloat() * 2f;
+        fissureDepth     = 1.2f + rng.nextFloat() * 1.0f; // shallower: 1.2–2.2
         wobbleAmp        = 3f + rng.nextFloat() * 4f;
         wobbleFreq       = 0.08f + rng.nextFloat() * 0.06f;
 
@@ -91,7 +93,7 @@ public class BadlandsGenerator {
 
         // ── 2. Spawn fissures from each node ──────────────────────────────────
         for (int n = 0; n < nodeCount; n++) {
-            int   fissureCount = 4 + rng.nextInt(5); // 4-8
+            int   fissureCount = 3 + rng.nextInt(3); // 3-5 (fewer fissures)
             float angleStep    = MathUtils.PI2 / fissureCount;
             float baseAngle    = rng.nextFloat() * MathUtils.PI2;
 
@@ -193,7 +195,13 @@ public class BadlandsGenerator {
         float maxLen   = Vector2.dst(startX, startZ, endX, endZ);
         float wobPhase = startX * 0.031f + startZ * 0.017f;
 
-        float nextMicro = 10f + rng.nextFloat() * 10f;
+        // Long-wavelength variation — width, depth, and slope steepness pulse slowly along the fissure
+        float varyFreq   = 0.006f + rng.nextFloat() * 0.005f;
+        float varyPhaseW = rng.nextFloat() * MathUtils.PI2;
+        float varyPhaseD = rng.nextFloat() * MathUtils.PI2;
+        float varyPhaseS = rng.nextFloat() * MathUtils.PI2;
+
+        float nextMicro = 20f + rng.nextFloat() * 15f;
         float nextSplit = 10f + rng.nextFloat() * 10f;
 
         for (float t = 0; t <= maxLen; t += 0.5f) {
@@ -206,14 +214,19 @@ public class BadlandsGenerator {
             if (targetNode >= 0
                     && Vector2.dst(cx, cz, nodeX[targetNode], nodeZ[targetNode]) < 3f) break;
 
-            carvePoint(floor, isSand, heights, cx, cz, angle, MAIN_HALF_WIDTH, fissureDepth, SIZE_X, SIZE_Z);
+            // Vary width, depth, and slope steepness with long wavelength along the crack
+            float vW = 0.6f + 0.4f * (0.5f + 0.5f * MathUtils.sin(t * varyFreq + varyPhaseW));
+            float vD = 0.5f + 0.5f * (0.5f + 0.5f * MathUtils.sin(t * varyFreq * 1.3f + varyPhaseD));
+            float vS = 0.3f + 0.5f * (0.5f + 0.5f * MathUtils.sin(t * varyFreq * 0.7f + varyPhaseS));
+            carvePoint(floor, isSand, heights, cx, cz, angle,
+                    MAIN_HALF_WIDTH * vW, fissureDepth * vD, vS, SIZE_X, SIZE_Z);
 
             if (t >= nextMicro) {
-                if (rng.nextFloat() < 0.5f) {
+                if (rng.nextFloat() < 0.3f) { // less common: 30% (was 50%)
                     float side = rng.nextBoolean() ? MathUtils.PI / 2f : -MathUtils.PI / 2f;
                     spawnMicroFissure(floor, isSand, heights, cx, cz, angle + side, SIZE_X, SIZE_Z);
                 }
-                nextMicro = t + 10f + rng.nextFloat() * 10f;
+                nextMicro = t + 20f + rng.nextFloat() * 15f; // longer intervals
             }
 
             if (allowSplit && targetNode < 0 && depth == 0 && t >= nextSplit) {
@@ -239,8 +252,8 @@ public class BadlandsGenerator {
     private void spawnMicroFissure(float[][] floor, boolean[][] isSand, float[][] heights,
                                     float startX, float startZ, float angle,
                                     int SIZE_X, int SIZE_Z) {
-        float len  = 4f + rng.nextFloat() * 6f;
-        float maxD = fissureDepth * 0.4f;
+        float len  = 5f + rng.nextFloat() * 8f;
+        float maxD = fissureDepth * 0.5f;
         float dirX = MathUtils.cos(angle);
         float dirZ = MathUtils.sin(angle);
 
@@ -248,36 +261,54 @@ public class BadlandsGenerator {
             float taper = 1f - (t / len);
             float cx = startX + dirX * t;
             float cz = startZ + dirZ * t;
-            carvePoint(floor, isSand, heights, cx, cz, angle, MICRO_HALF_WIDTH, maxD * taper, SIZE_X, SIZE_Z);
+            carvePoint(floor, isSand, heights, cx, cz, angle, MICRO_HALF_WIDTH, maxD * taper, WALL_SLOPE_FRAC, SIZE_X, SIZE_Z);
         }
     }
 
     /**
      * Records the fissure cross-section into floor[] and isSand[].
-     * Spine cells (wi == 0) are flagged as SAND; flanking tiles are STONE.
+     * The inner flat zone (within flatFrac of halfWidth) gets full depth and SAND.
+     * The outer sloped zone tapers smoothly to zero depth and is marked STONE.
      * SAND is sticky — once a cell is flagged sand, a later wall-carve won't clear it.
+     *
+     * @param slopeFrac fraction of halfWidth that slopes (0 = all flat, 1 = all slope)
      */
     private void carvePoint(float[][] floor, boolean[][] isSand, float[][] heights,
                              float cx, float cz, float angle,
-                             float halfWidth, float depth,
+                             float halfWidth, float depth, float slopeFrac,
                              int SIZE_X, int SIZE_Z) {
         float px = -MathUtils.sin(angle);
         float pz =  MathUtils.cos(angle);
+        float flatHalf = halfWidth * (1f - slopeFrac);
 
-        int wSteps = Math.max(1, (int)(halfWidth / 0.5f));
+        int wSteps = Math.max(1, (int)(halfWidth / 0.5f) + 1);
         for (int wi = -wSteps; wi <= wSteps; wi++) {
             float w = wi * 0.5f;
-            if (Math.abs(w) > halfWidth) continue;
+            float absW = Math.abs(w);
+            if (absW > halfWidth) continue;
 
             int gx = MathUtils.round(cx + px * w);
             int gz = MathUtils.round(cz + pz * w);
             if (gx < 1 || gx >= SIZE_X - 1 || gz < 1 || gz >= SIZE_Z - 1) continue;
 
-            float target = heights[gx][gz] - depth;
+            float depthFactor;
+            boolean isFlat;
+            if (absW <= flatHalf) {
+                depthFactor = 1f;
+                isFlat = true;
+            } else {
+                float slopeT = (absW - flatHalf) / (halfWidth - flatHalf);
+                // smoothstep so the wall curves in gently at the top
+                slopeT = slopeT * slopeT * (3f - 2f * slopeT);
+                depthFactor = 1f - slopeT;
+                isFlat = false;
+            }
+
+            float target = heights[gx][gz] - depth * depthFactor;
             if (target < floor[gx][gz]) floor[gx][gz] = target;
 
-            // Spine (wi == 0) → SAND floor. Flanks → STONE. SAND wins if set by any pass.
-            if (wi == 0) isSand[gx][gz] = true;
+            // Flat bottom → SAND; sloped wall → STONE. SAND is sticky.
+            if (isFlat) isSand[gx][gz] = true;
         }
     }
 

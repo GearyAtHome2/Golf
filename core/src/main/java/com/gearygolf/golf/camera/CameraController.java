@@ -41,11 +41,11 @@ public class CameraController {
     // Left of aimDir (horizontal) = (aimDir.z, 0, -aimDir.x).
     private static final float SWING_HEIGHT    = 3.2f; // units above ball
     private static final float SWING_SIDE_DIST = 1.0f; // units to the left of ball (produces ~16° tilt)
-    // Baseline aim offset (world units) that centres the view on a 7-iron (-4° natural attack).
-    // Calculated as: 7i_naturalAttack * -CAM_SCALE = -(-4.0) * 0.10 = 0.40.
+    // Baseline aim offset (world units) that centres the view on a 7-iron (-5.5° natural attack).
+    // Calculated as: 7i_naturalAttack * -CAM_SCALE = -(-5.5) * 0.10 = 0.55.
     // Subtracted from swingCamAimOffset each frame so the attack-angle scale stays unchanged
     // while the screen framing shifts: driver appears left, 7i central, wedges slightly right.
-    private static final float SWING_AIM_CENTER_OFFSET = 0.40f;
+    private static final float SWING_AIM_CENTER_OFFSET = 0.55f;
     private boolean swingViewActive = false;
     private float swingProgress = 0f; // 0 = normal camera, 1 = fully in swing view
     private final Vector3 swingAimDir = new Vector3(0, 0, -1); // horizontal aim direction when shot started
@@ -325,6 +325,14 @@ public class CameraController {
         // For offset = (-dir.x, -, -dir.z): sin(radYaw)=-dir.x, cos(radYaw)=-dir.z
         // → radYaw = atan2(-dir.x,-dir.z) → yaw = -atan2(-dir.x,-dir.z) * RAD2DEG
         this.yaw = -MathUtils.atan2(-dir.x, -dir.z) * MathUtils.radiansToDegrees;
+        this.pitch = 15f;
+        this.targetPitch = 15f;
+        this.introActive = false;
+    }
+
+    /** Sets the camera to face down the fairway (+Z) for the tee shot. */
+    public void setOrientationPlusZ() {
+        this.yaw = 180f;
         this.pitch = 15f;
         this.targetPitch = 15f;
         this.introActive = false;

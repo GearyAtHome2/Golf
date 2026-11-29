@@ -64,7 +64,8 @@ public class Terrain {
     private final float CELL_SIZE = 10.0f;
     private List<TerrainObject>[][] objectGrid;
     private int gridCols, gridRows;
-    private final Vector3 tempRayDir = new Vector3();
+    private int occlusionCheckIndex = 0;
+    private static final int OCCLUSION_CHECKS_PER_FRAME = 20;
 
     // Reusable buffers for getTreesAt / getMonolithsAt — callers consume immediately via for-each.
     // ArrayList auto-resizes, so these never silently drop items; initial capacities are just hints.
@@ -161,9 +162,28 @@ public class Terrain {
         float offsetZ = (SIZE_Z * SCALE) / 2f;
 
         for (TerrainObject obj : allObjects) {
-            int gx = MathUtils.clamp((int) ((obj.getPosition().x + offsetX) / CELL_SIZE), 0, gridCols - 1);
-            int gz = MathUtils.clamp((int) ((obj.getPosition().z + offsetZ) / CELL_SIZE), 0, gridRows - 1);
-            objectGrid[gx][gz].add(obj);
+            if (obj instanceof Monolith) {
+                // Register large Monoliths in every grid cell their footprint covers so
+                // getNearbyObjects() finds them regardless of where the ball hits.
+                Monolith m = (Monolith) obj;
+                float minX = m.getPosition().x - m.width  / 2f;
+                float maxX = m.getPosition().x + m.width  / 2f;
+                float minZ = m.getPosition().z - m.depth  / 2f;
+                float maxZ = m.getPosition().z + m.depth  / 2f;
+                int gxMin = MathUtils.clamp((int) ((minX + offsetX) / CELL_SIZE), 0, gridCols - 1);
+                int gxMax = MathUtils.clamp((int) ((maxX + offsetX) / CELL_SIZE), 0, gridCols - 1);
+                int gzMin = MathUtils.clamp((int) ((minZ + offsetZ) / CELL_SIZE), 0, gridRows - 1);
+                int gzMax = MathUtils.clamp((int) ((maxZ + offsetZ) / CELL_SIZE), 0, gridRows - 1);
+                for (int gx = gxMin; gx <= gxMax; gx++) {
+                    for (int gz = gzMin; gz <= gzMax; gz++) {
+                        objectGrid[gx][gz].add(obj);
+                    }
+                }
+            } else {
+                int gx = MathUtils.clamp((int) ((obj.getPosition().x + offsetX) / CELL_SIZE), 0, gridCols - 1);
+                int gz = MathUtils.clamp((int) ((obj.getPosition().z + offsetZ) / CELL_SIZE), 0, gridRows - 1);
+                objectGrid[gx][gz].add(obj);
+            }
         }
     }
 
@@ -226,53 +246,16 @@ public class Terrain {
     }
 
     public void updateCameraOcclusion(Vector3 cameraPos, Vector3 ballPos, float delta) {
-        float offsetX = (SIZE_X * SCALE) / 2f;
-        float offsetZ = (SIZE_Z * SCALE) / 2f;
-
-        for (TerrainObject obj : allObjects) {
-            obj.setTargetAlpha(1.0f);
-        }
-
-        int x1 = MathUtils.clamp((int) ((cameraPos.x + offsetX) / CELL_SIZE), 0, gridCols - 1);
-        int z1 = MathUtils.clamp((int) ((cameraPos.z + offsetZ) / CELL_SIZE), 0, gridRows - 1);
-        int x2 = MathUtils.clamp((int) ((ballPos.x + offsetX) / CELL_SIZE), 0, gridCols - 1);
-        int z2 = MathUtils.clamp((int) ((ballPos.z + offsetZ) / CELL_SIZE), 0, gridRows - 1);
-
-        int minX = Math.min(x1, x2);
-        int maxX = Math.max(x1, x2);
-        int minZ = Math.min(z1, z2);
-        int maxZ = Math.max(z1, z2);
-
-        tempRayDir.set(ballPos).sub(cameraPos).nor();
-        float rayLength = cameraPos.dst(ballPos);
-
-        for (int gx = minX; gx <= maxX; gx++) {
-            for (int gz = minZ; gz <= maxZ; gz++) {
-                for (TerrainObject obj : objectGrid[gx][gz]) {
-                    float radius = (obj instanceof Tree) ? ((Tree) obj).fR :
-                            (obj instanceof Monolith) ? Math.max(((Monolith) obj).width, ((Monolith) obj).depth) : 1.0f;
-
-                    if (isObjectOccluding(cameraPos, tempRayDir, rayLength, obj.getPosition(), radius)) {
-                        obj.setTargetAlpha(0.3f);
-                    }
-                }
+        int total = allObjects.size();
+        if (total > 0) {
+            int count = Math.min(OCCLUSION_CHECKS_PER_FRAME, total);
+            for (int i = 0; i < count; i++) {
+                TerrainObject obj = allObjects.get((occlusionCheckIndex + i) % total);
+                obj.setTargetAlpha(obj.isOccluding(cameraPos, ballPos) ? 0.3f : 1.0f);
             }
+            occlusionCheckIndex = (occlusionCheckIndex + count) % total;
         }
-
-        for (TerrainObject obj : allObjects) {
-            obj.update(delta);
-        }
-    }
-
-    private boolean isObjectOccluding(Vector3 cam, Vector3 dir, float len, Vector3 objPos, float radius) {
-        float camX = cam.x, camZ = cam.z;
-        float ballX = camX + dir.x * len, ballZ = camZ + dir.z * len;
-        float objX = objPos.x, objZ = objPos.z;
-        float l2 = Vector2.dst2(camX, camZ, ballX, ballZ);
-        if (l2 == 0) return Vector2.dst(camX, camZ, objX, objZ) < radius;
-        float t = MathUtils.clamp(((objX - camX) * (ballX - camX) + (objZ - camZ) * (ballZ - camZ)) / l2, 0, 1);
-        float distSq = Vector2.dst2(objX, objZ, camX + t * (ballX - camX), camZ + t * (ballZ - camZ));
-        return distSq < (radius * radius);
+        for (TerrainObject obj : allObjects) obj.update(delta);
     }
 
     public List<Tree> getTreesAt(float worldX, float worldZ) {
@@ -553,42 +536,51 @@ public class Terrain {
     }
 
     public enum TerrainType {
-        //                    kf     rr     sm    diff  soft  rest  tempoDiff tempSev  color
+        //                    kf     rr     rf     sm    diff  soft  rest  tempoDiff tempSev  color
         // tempoDifficulty: how hard it is to achieve good tempo (1.0 = fairway baseline; higher = tighter window needed).
         // tempoSeverity:   how punishing a timing miss is once it happens (1.0 = fairway baseline; higher = worse outcome).
-        TEE       (0.4f,  2.0f,  1.1f,  0.75f, 0.20f, 0.45f, 0.6f, 0.5f,  new Color(0.2f,  0.5f,  0.2f,  1f)),
-        FAIRWAY   (0.32f, 0.12f, 1.05f, 1.0f,  0.17f, 0.43f, 1.0f, 1.0f,  new Color(0.1f,  0.4f,  0.1f,  1f)),
+        // rollingFriction: deceleration coefficient once rolling (separate from kineticFriction which governs skid/slip grip).
+        //   Real stimp-10 green ≈ 0.05 → ~0.46 m/s². Fairway ≈ 0.10. Rough/sand/mud kept high via rr term too.
+        //                  kf     rr     rf     sm     diff   soft   rest  cAbs  tempoDiff tempoSev  color
+        TEE       (0.4f,  2.0f,  0.12f, 1.1f,  0.75f, 0.20f, 0.45f, 1.00f, 0.6f, 0.5f,  new Color(0.2f,  0.5f,  0.2f,  1f)),
+        FAIRWAY   (0.32f, 0.08f, 0.10f, 1.05f, 1.0f,  0.245f,0.38f, 1.00f, 1.0f, 1.0f,  new Color(0.1f,  0.4f,  0.1f,  1f)),
         // Fringe: transition band between fairway and rough — moderate slow, slight spin penalty.
-        FRINGE    (0.27f, 0.07f, 1.05f, 0.95f, 0.19f, 0.40f, 1.1f, 0.85f, new Color(0.22f, 0.50f, 0.13f, 1f)),
+        FRINGE    (0.27f, 0.07f, 0.12f, 1.05f, 0.95f, 0.245f,0.40f, 0.95f, 1.1f, 0.85f, new Color(0.22f, 0.50f, 0.13f, 1f)),
         // Rough: harder to time cleanly, but grass absorbs some of the punishment — fat/thin are forgiving.
-        ROUGH     (1.2f,  4.5f,  1.5f,  2.1f,  0.63f, 0.32f, 1.5f, 0.75f, new Color(0.02f, 0.15f, 0.02f, 1f)),
+        ROUGH     (1.2f,  4.5f,  0.36f, 1.5f,  2.1f,  0.63f, 0.22f, 0.65f, 1.5f, 0.75f, new Color(0.02f, 0.15f, 0.02f, 1f)),
         // Deep rough: very hard to time, ball buried — punishment is consistent and severe.
-        DEEP_ROUGH(1.8f,  8.0f,  1.8f,  3.2f,  0.78f, 0.20f, 2.0f, 1.0f,  new Color(0.01f, 0.08f, 0.01f, 1f)),
+        DEEP_ROUGH(1.8f,  8.0f,  0.54f, 1.8f,  3.2f,  0.78f, 0.11f, 0.45f, 2.0f, 1.0f,  new Color(0.01f, 0.08f, 0.01f, 1f)),
         // Sand: requires hitting behind the ball (different technique) — fat is partially correct so severity is low.
-        SAND      (1.4f,  12.0f, 2.5f,  4.6f,  0.90f, 0.11f, 1.3f, 0.65f, new Color(0.85f, 0.8f,  0.5f,  1f)),
-        GREEN     (0.16f, 0.02f, 1.05f, 0.9f,  0.22f, 0.35f, 0.8f, 0.8f,  new Color(0.1f,  0.6f,  0.1f,  1f)),
+        SAND      (1.4f,  12.0f, 0.42f, 2.5f,  4.6f,  0.90f, 0.11f, 0.30f, 1.3f, 0.65f, new Color(0.85f, 0.8f,  0.5f,  1f)),
+        GREEN     (0.16f, 0.012f,0.08f, 1.05f, 0.9f,  0.275f,0.35f, 1.00f, 0.8f, 0.8f,  new Color(0.1f,  0.6f,  0.1f,  1f)),
         // Stone: ball sits up perfectly so timing is easy, but club deflects badly when fat — high severity.
-        STONE     (0.1f,  0.02f, 1.05f, 1.5f,  0.01f, 0.70f, 0.6f, 1.8f,  new Color(0.18f, 0.18f, 0.2f,  1f)),
+        STONE     (0.1f,  0.02f, 0.03f, 1.05f, 1.5f,  0.01f, 0.70f, 1.00f, 0.6f, 1.8f,  new Color(0.18f, 0.18f, 0.2f,  1f)),
         // Mud: hard to judge lie depth, and a miss collapses power completely — high difficulty and severity.
         // Shot penalty is applied separately in ShotController — only 20% of spin carries
         // through and power is reduced by 20%. See ShotController.executeShot().
-        MUD       (2.0f,  16.0f, 2.5f,  4.0f,  0.95f, 0.05f, 1.8f, 1.4f,  new Color(0.18f, 0.10f, 0.03f, 0.82f));
+        MUD       (2.0f,  16.0f, 0.60f, 2.5f,  4.0f,  0.95f, 0.05f, 0.55f, 1.8f, 1.4f,  new Color(0.18f, 0.10f, 0.03f, 0.82f));
 
-        public final float kineticFriction, rollingResistance, staticMultiplier, difficulty, softness, restitution;
+        public final float kineticFriction, rollingResistance, rollingFriction, staticMultiplier, difficulty, softness, restitution;
+        /** Fraction of horizontal (tangential) energy retained per bounce contact.
+         *  1.0 = firm surface (fairway, green, stone); lower = material absorbs horizontal energy
+         *  during the contact phase (grass drag, sand collapse). Rough ≈ 0.65, sand ≈ 0.30. */
+        public final float contactAbsorption;
         /** How hard it is to achieve good tempo from this lie (1.0 = fairway baseline; higher = tighter window). */
         public final float tempoDifficulty;
         /** How punishing a timing miss is from this lie (1.0 = fairway baseline; higher = worse outcome). */
         public final float tempoSeverity;
         public final Color color;
 
-        TerrainType(float kf, float rr, float sm, float diff, float softness, float rest,
-                    float tempoDifficulty, float tempoSeverity, Color col) {
+        TerrainType(float kf, float rr, float rf, float sm, float diff, float softness, float rest,
+                    float contactAbsorption, float tempoDifficulty, float tempoSeverity, Color col) {
             this.kineticFriction   = kf;
             this.rollingResistance = rr;
+            this.rollingFriction   = rf;
             this.staticMultiplier  = sm;
             this.difficulty        = diff;
             this.softness          = softness;
             this.restitution       = rest;
+            this.contactAbsorption = contactAbsorption;
             this.tempoDifficulty   = tempoDifficulty;
             this.tempoSeverity     = tempoSeverity;
             this.color             = col;

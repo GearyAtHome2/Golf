@@ -164,7 +164,9 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         soundManager.setArcadeFlightSoundsEnabled(com.gearygolf.golf.glamour.SoundPrefs.loadArcadeFlight());
         config.cinematicMode  = com.gearygolf.golf.glamour.SoundPrefs.loadCinematicMode();
         config.swingModeNew   = com.gearygolf.golf.glamour.SoundPrefs.loadSwingModeNew();
-        if (config.difficulty.requiresNewSwing()) config.swingModeNew = true;
+        // Ensure swingModeNew matches the current difficulty — a saved preference from a
+        // previous SCRATCH/PRO session would otherwise leave it true on NOVICE, hiding the spindicator.
+        config.setDifficulty(config.difficulty);
         soundManager.setBounceScale(com.gearygolf.golf.glamour.SoundPrefs.loadBounce());
         soundManager.setArcadeAirborneScale(com.gearygolf.golf.glamour.SoundPrefs.loadArcadeAirborne());
         soundManager.setAirWhooshScale(com.gearygolf.golf.glamour.SoundPrefs.loadAirWhoosh());
@@ -352,6 +354,7 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
                         if (gameFlow != null) gameFlow.resetForNewLevel();
                         setupInputProcessor();
                         changeState(targetState);
+                        onClubChanged();
                     }
                     @Override public void onBallReset(Ball b) {
                         if (gameFlow != null) gameFlow.setVictory(false);
@@ -491,6 +494,18 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
             currentClub = Club.values()[Club.values().length - 1];
     }
 
+    /**
+     * Called whenever currentClub changes (club scroll, auto-switch to putter, level start).
+     * Auto-populates the spindicator Y for NOVICE/INTERMEDIATE so the attack angle matches
+     * the club's natural arc-bottom position without the player touching the dial.
+     * ADVANCED leaves it centred — player must dial it in manually.
+     */
+    private void onClubChanged() {
+        if (!config.swingModeNew) {
+            hud.autoPopulateSpinY(currentClub.naturalAttackAngleDeg);
+        }
+    }
+
     private void refreshSkillRatingDisplay() { gameFlow.refreshSkillRatingDisplay(); }
     private void uploadPendingStandard18IfPresent() { gameFlow.uploadPendingStandard18IfPresent(); }
     private void tryAutoRetryPending() { gameFlow.tryAutoRetryPending(); }
@@ -500,6 +515,8 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         gameFlow.setVictory(true);
         float vel = ball.getVelocity().len();
         ball.getVelocity().setZero();
+        ball.getSpin().setZero();
+        ball.setState(Ball.State.STATIONARY);
         if (soundManager != null) soundManager.playBallCup(vel);
         ball.getPosition().set(terrain.getHolePosition());
         int shots = hud.getShotCount();
@@ -551,7 +568,9 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         float delta = Gdx.graphics.getDeltaTime();
         inputProcessor.update(delta);
         gameFlow.handleInput(ball, levelManager.getTerrain(), cameraController, inputProcessor, currentLevelData, currentClub);
+        Club prevClub = currentClub;
         updateClubSelection();
+        if (currentClub != prevClub) onClubChanged();
 
         gameViewport.apply();
         Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT | GL20.GL_DEPTH_BUFFER_BIT);
@@ -700,7 +719,10 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
                 swingUI.setDivotEnabled(clubMakesDivot(currentClub)
                         && swingTerrain != com.gearygolf.golf.terrain.Terrain.TerrainType.TEE);
                 // Seed attack angle from the current club's natural arc-bottom position.
-                swingUI.setNaturalAttackAngle(currentClub.naturalAttackAngleDeg);
+                // SCRATCH/PRO: ball starts at natural position (auto-populated).
+                // TOUR_PRO: ball starts at neutral centre — player must adjust manually.
+                boolean autoPopulateAttack = config.difficulty != GameConfig.Difficulty.TOUR_PRO;
+                swingUI.setNaturalAttackAngle(currentClub.naturalAttackAngleDeg, autoPopulateAttack);
                 wasImpactCaptured = false;
                 boolean isPutter = currentClub == Club.PUTTER;
                 com.gearygolf.golf.ball.SwingDifficultyCalculator diffParams =
@@ -709,6 +731,7 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
                 swingUI.setFollowThroughThreshold(diffParams.ftAngleThreshold);
                 float[] clubSz = com.gearygolf.golf.ball.SwingDifficultyCalculator.clubSize(config.difficulty);
                 swingUI.setClubSize(clubSz[0], clubSz[1]);
+                swingUI.setContactSweetSpot(com.gearygolf.golf.ball.SwingDifficultyCalculator.contactSweetSpot(config.difficulty));
                 swingUI.setFullPowerSpeed(com.gearygolf.golf.ball.ShotController.SWING_FULL_POWER_SPEED);
                 if (isPutter) {
                     swingUI.setBaseTempoWindows(5.0f, 10.0f);
@@ -747,7 +770,7 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
 
         if (!victory) {
             hazardManager.update(effDelta, ball, terrain, levelLifecycle.getGameplayState() == GameState.PRACTICE_RANGE, this);
-            if (ball.checkVictory(terrain)) triggerVictory();
+            if (ball.checkVictory(terrain)) { triggerVictory(); victory = true; }
         }
 
         if (!victory && levelLifecycle.getGameplayState() == GameState.COMPETITIVE) {
@@ -775,8 +798,9 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
             if (restType == com.gearygolf.golf.terrain.Terrain.TerrainType.GREEN && !autoSwitchedToPutterThisHole) {
                 currentClub = Club.PUTTER;
                 autoSwitchedToPutterThisHole = true;
+                onClubChanged();
             }
-            if (cameraController != null) {
+            if (cameraController != null && hazardManager.isBallHit()) {
                 cameraController.rotateTowardHoleIfNeeded(ball.getPosition(), terrain.getHolePosition(), 25f);
             }
         } else if (toastState != Ball.State.STATIONARY && prevBallStateToast == Ball.State.STATIONARY) {
@@ -803,7 +827,10 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         if (shotController.update(delta, ball, camera.direction, currentClub, hud, swingUI, terrain, inputProcessor)) {
             ball.snapshotShotStart(); // trailer mode: capture initial state for replay
             levelLifecycle.captureLastShot(ball, currentLevelData);
-            if (GameState.PRACTICE_RANGE != levelLifecycle.getGameplayState()) hud.resetSpin();
+            if (GameState.PRACTICE_RANGE != levelLifecycle.getGameplayState()) {
+                hud.resetSpin();
+                onClubChanged(); // re-populate spindicator Y for the current club
+            }
             hazardManager.setBallHit(true);
             if (levelLifecycle.getGameplayState() == GameState.COMPETITIVE) {
                 GameSession active = sessionManager.getActive();

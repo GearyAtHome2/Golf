@@ -9,10 +9,14 @@ import com.gearygolf.golf.terrain.level.LevelData;
 import java.util.Random;
 
 public class ClippertonRockGenerator {
-    private static final float ATOLL_WIDTH_MAX = 40.0f;
-    private static final float ATOLL_RING_THICKNESS = 18.0f;
-    private static final float NOISE_STRENGTH = 9.0f;
-    private static final float BEACH_TRANSITION = 8.0f;
+    private static final float ATOLL_RING_THICKNESS = 58.8f;
+    private static final float NOISE_STRENGTH = 14.0f;
+    private static final float BEACH_TRANSITION = 19.6f;
+
+    /** Radius of the central pit hole (in map cells). */
+    private static final float PIT_RADIUS = 10f;
+    /** Depth of the central pit below the water surface. */
+    private static final float PIT_DEPTH = 60f;
 
     private static final float TEE_PLINTH_RADIUS = 9.0f;
     private static final float PLINTH_SLOPE_RADIUS = 5.0f;
@@ -45,8 +49,8 @@ public class ClippertonRockGenerator {
         Vector2 center = new Vector2().set(teePos).add(greenPos).scl(0.5f);
         float distTeeToGreen = teePos.dst(greenPos);
 
-        float axisY = (distTeeToGreen / 2f) + 40f;
-        float axisX = Math.min(SX * 0.45f, ATOLL_WIDTH_MAX);
+        float axisY = distTeeToGreen / 2f;
+        float axisX = Math.min(axisY, SX * 0.38f);
 
         float totalPlinthBounds = TEE_PLINTH_RADIUS + PLINTH_SLOPE_RADIUS;
 
@@ -58,14 +62,38 @@ public class ClippertonRockGenerator {
                 float dz = z - center.y;
                 float noise = generateMultiWaveNoise(x * 0.4f, z * 0.4f, 0.15f) * NOISE_STRENGTH;
 
-                float ellipticalDist = (float) Math.sqrt((dx * dx) / (axisX * axisX) + (dz * dz) / (axisY * axisY));
+                float angle = MathUtils.atan2(dz, dx);
+                float shapeWobble = MathUtils.sin(angle * 2f + waveOffsets[0]) * 0.07f
+                                  + MathUtils.sin(angle * 3f + waveOffsets[1]) * 0.04f;
+                float rawEllipticalDist = (float) Math.sqrt((dx * dx) / (axisX * axisX) + (dz * dz) / (axisY * axisY));
+                float ellipticalDist = rawEllipticalDist / (1f + shapeWobble);
                 float distToRing = Math.abs(ellipticalDist - 1.0f) * axisX;
                 float adjustedRingDist = distToRing + noise;
 
-                // 1. Sloping water transition
-                float slopeOut = Math.max(0, (adjustedRingDist - ATOLL_RING_THICKNESS) / 15f);
-                float currentH = water - (slopeOut * 5f);
+                // 1. Height / type for void areas (lagoon inside the ring, or open water outside)
+                float currentH;
                 Terrain.TerrainType currentType = Terrain.TerrainType.SAND;
+
+                boolean insideRing = rawEllipticalDist < 1.0f;
+                float distFromCenter = Vector2.dst(x, z, center.x, center.y);
+                if (insideRing && adjustedRingDist >= ATOLL_RING_THICKNESS) {
+                    // Lagoon floor just below water, with a pit at the centre and a short lip rounding
+                    float pitLipWidth = 4f;
+                    if (distFromCenter <= PIT_RADIUS - pitLipWidth) {
+                        currentH = water - PIT_DEPTH;
+                    } else if (distFromCenter <= PIT_RADIUS) {
+                        float t = 1f - ((distFromCenter - (PIT_RADIUS - pitLipWidth)) / pitLipWidth);
+                        t = TerrainUtils.smoothstep(t);
+                        currentH = MathUtils.lerp(water - 1f, water - PIT_DEPTH, t);
+                    } else {
+                        currentH = water - 1f;
+                    }
+                    currentType = Terrain.TerrainType.DEEP_ROUGH;
+                } else {
+                    // Outside the ring: gentle slope into open water
+                    float slopeOut = Math.max(0, (adjustedRingDist - ATOLL_RING_THICKNESS) / 15f);
+                    currentH = water - (slopeOut * 5f);
+                }
 
                 // 2. Land Generation
                 if (adjustedRingDist < ATOLL_RING_THICKNESS) {
@@ -75,19 +103,20 @@ public class ClippertonRockGenerator {
                     if (adjustedRingDist > ATOLL_RING_THICKNESS - BEACH_TRANSITION) {
                         currentType = Terrain.TerrainType.SAND;
                     } else {
-                        // Terrain painting logic
-                        float pNoise = generateMultiWaveNoise(x * 0.8f, z * 0.8f, 0.1f);
+                        // Terrain painting logic — low frequency for larger fairway patches (~3× bigger)
+                        float pNoise = generateMultiWaveNoise(x * 0.27f, z * 0.27f, 0.1f);
 
-                        // New: Rock Distribution Logic
+                        // Rock Distribution Logic
                         float rockNoise = generateMultiWaveNoise(x * 1.2f, z * 1.2f, 0.2f);
                         float distToTee = Vector2.dst(x, z, teePos.x, teePos.y);
 
-                        // Increase rock probability near the tee area (just outside plinth)
-                        float rockThreshold = (distToTee > TEE_PLINTH_RADIUS && distToTee < TEE_PLINTH_RADIUS + 30f) ? 0.3f : 0.55f;
+                        // Lower threshold + wider zone near tee for larger, taller rocks
+                        float rockThreshold = (distToTee > TEE_PLINTH_RADIUS && distToTee < TEE_PLINTH_RADIUS + 50f) ? 0.15f : 0.55f;
+                        float rockHeightMult = (distToTee < TEE_PLINTH_RADIUS + 50f) ? 3.5f : 1.5f;
 
                         if (rockNoise > rockThreshold) {
                             currentType = Terrain.TerrainType.STONE;
-                            currentH += Math.abs(rockNoise) * 1.5f; // Make rocks slightly elevated and "noisy"
+                            currentH += Math.abs(rockNoise) * rockHeightMult;
                         } else if (pNoise > 0.2f) {
                             currentType = Terrain.TerrainType.FAIRWAY;
                         } else {

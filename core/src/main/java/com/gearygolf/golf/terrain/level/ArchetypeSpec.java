@@ -31,7 +31,10 @@ public class ArchetypeSpec {
         FOREST_EDGE,
         STONE_RUN,
         CYPRESS_BAYOU,
-        DOGLEG_RIVER
+        DOGLEG_RIVER,
+        SPIRE_VALLEY,
+        BUDGIE_DOCKS,
+        BUSH_WORLD
     }
 
     /** Selects the tree-placement algorithm used by ClassicGenerator. */
@@ -59,6 +62,8 @@ public class ArchetypeSpec {
     public float treeH = 7f,   treeHVar = 0f;   // base height (±20% also applied globally)
     public float foliageR = 2.5f, trunkR = 0.4f;
     public float treeDensity = 0.15f;
+    /** Per-tree random scale range applied to both height and foliage radius. Default 0.8–1.1. */
+    public float treeScaleMin = 0.8f, treeScaleMax = 1.1f;
 
     // ── Terrain shape ─────────────────────────────────────────────────────────
     public float hillFreq = 0.035f, maxH = 7f;
@@ -68,6 +73,8 @@ public class ArchetypeSpec {
     public float maxFairwayWidth = 45f, minFairwayWidth = 0f;
     /** Explicit undulation value. -1 = random per generation (0.2–0.6). */
     public float undulation = -1f;
+    /** Fraction of height noise applied to fairway-path cells. 1.0 = full noise (default). 0 = perfectly flat fairway. */
+    public float fairwayNoiseSuppression = 1.0f;
 
     // ── Bunkers ───────────────────────────────────────────────────────────────
     public int   bunkerMin = 0, bunkerMax = 0;
@@ -100,6 +107,16 @@ public class ArchetypeSpec {
      * When >= 0 the green is placed deterministically instead of randomly offset from centre.
      */
     public float greenXFraction = -1f;
+    /**
+     * Maximum random green X offset as a fraction of SIZE_X (default 0.25 = ±25%).
+     * Reduce to keep the green closer to centre (e.g. 0.03 for circular-island maps).
+     */
+    public float greenXOffsetMax = 0.25f;
+    /**
+     * Maximum hole offset as a fraction of greenRadius (default 0.7).
+     * Reduce to keep the hole pin closer to the green centre.
+     */
+    public float maxHoleFraction = 0.7f;
     /** Fixed par (3, 4, or 5).  0 = variable — use per-par distance ranges below. */
     public int parFixed = 0;
 
@@ -111,7 +128,7 @@ public class ArchetypeSpec {
     // STANDARD_LINKS:       280–400        ~49    450–690        ~39    730–950
     // ISLAND_COAST:         —                     500–570        ~49    620–700
     // CRATER_FIELDS:        —                     500–600        ~49    650–750
-    // BUSH_WORLD:           —                     450–530        ~49    580–680
+    // BUSH_WORLD:           —                     500–555        ~95    685–720
     // MONOLITH_PLAINS:      —                     600–660        ~59    720–800
     // MOGUL_HIGHLANDS:      —                     600–660        ~59    720–750
     // STONE_RUN:            —                     650–710        ~49    760–1200
@@ -219,6 +236,13 @@ public class ArchetypeSpec {
      * Gives Badlands maps their bare cracked-rock appearance.
      */
     public boolean roughToStone = false;
+    /**
+     * If true, the green surface is flattened to exactly greenHeight before undulations
+     * are applied. A radial falloff (one green radius wide) blends the flat green back
+     * into the surrounding natural terrain so there is no sharp shelf at the green edge.
+     * Use for archetypes where the base slope would otherwise tilt the green (e.g. STONE_RUN).
+     */
+    public boolean flattenGreen = false;
 
     // ── Fluent builder methods ────────────────────────────────────────────────
 
@@ -235,6 +259,7 @@ public class ArchetypeSpec {
     public ArchetypeSpec trees(float density, float foliage, float trunk) {
         treeDensity = density; foliageR = foliage; trunkR = trunk; return this;
     }
+    public ArchetypeSpec treeScale(float min, float max) { treeScaleMin = min; treeScaleMax = max; return this; }
 
     public ArchetypeSpec terrain(float freq, float maxHeight) {
         hillFreq = freq; maxH = maxHeight; return this;
@@ -244,6 +269,7 @@ public class ArchetypeSpec {
     public ArchetypeSpec islands(float i)                 { islands = i;     return this; }
     public ArchetypeSpec cohesion(float c)                { cohesion = c;    return this; }
     public ArchetypeSpec undulation(float u)              { undulation = u;  return this; }
+    public ArchetypeSpec fairwayNoiseSuppression(float f) { fairwayNoiseSuppression = f; return this; }
 
     public ArchetypeSpec bunkers(int min, int max, float depth) {
         bunkerMin = min; bunkerMax = max; bunkerDepth = depth; return this;
@@ -259,8 +285,10 @@ public class ArchetypeSpec {
 
     public ArchetypeSpec distance(int min, int max) { distanceMin = min; distanceMax = max; return this; }
     public ArchetypeSpec mapWidth(int w)            { mapWidthOverride = w; return this; }
-    public ArchetypeSpec teeXFraction(float f)      { teeXFraction = f;    return this; }
-    public ArchetypeSpec greenXFraction(float f)    { greenXFraction = f;  return this; }
+    public ArchetypeSpec teeXFraction(float f)       { teeXFraction = f;      return this; }
+    public ArchetypeSpec greenXFraction(float f)     { greenXFraction = f;    return this; }
+    public ArchetypeSpec greenXOffsetMax(float f)    { greenXOffsetMax = f;   return this; }
+    public ArchetypeSpec maxHoleFraction(float f)    { maxHoleFraction = f;   return this; }
 
     /** Fixed par value (3, 4, or 5).  Pair with distance(min, max). */
     public ArchetypeSpec par(int fixed)             { parFixed = fixed; return this; }
@@ -318,4 +346,5 @@ public class ArchetypeSpec {
     public ArchetypeSpec spawnMonoliths()           { spawnMonoliths = true;         return this; }
     public ArchetypeSpec sandPass(float coverage)   { sandPassCoverage = coverage;   return this; }
     public ArchetypeSpec roughToStone()             { roughToStone = true;           return this; }
+    public ArchetypeSpec flattenGreen()             { flattenGreen = true;           return this; }
 }

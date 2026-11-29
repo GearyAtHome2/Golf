@@ -45,14 +45,31 @@ public class GreenHelper {
     }
 
     /**
-     * Extracts the 4-way wave interference logic for putting breaks.
+     * Multi-octave wave interference for green undulation.
+     * Each wave has an independent amplitude weight; result is normalized to [-1, 1].
+     * Angles should all be within ~60° of each other (call site ensures this) so that
+     * no two waves are near-perpendicular — perpendicular same-frequency waves produce
+     * a visible grid pattern.
+     */
+    public static float calculateUndulation(int x, int z, float[] angles, float[] offsets, float[] freqs, float[] amps) {
+        float total = 0, totalAmp = 0;
+        for (int i = 0; i < angles.length; i++) {
+            float coord = (x * MathUtils.cos(angles[i]) + z * MathUtils.sin(angles[i])) * freqs[i];
+            total    += MathUtils.sin(coord + offsets[i]) * amps[i];
+            totalAmp += amps[i];
+        }
+        return totalAmp > 0f ? total / totalAmp : 0f;
+    }
+
+    /**
+     * Backward-compatible overload: equal amplitude weights.
+     * Existing callers (PuttingGreenGenerator, TableMountainGenerator) use this until
+     * they are migrated to the amplitude-aware version.
      */
     public static float calculateUndulation(int x, int z, float[] angles, float[] offsets, float[] freqs) {
-        float total = 0;
-        for (int i = 0; i < 4; i++) {
-            float coord = (x * MathUtils.cos(angles[i]) + z * MathUtils.sin(angles[i])) * freqs[i];
-            total += MathUtils.sin(coord + offsets[i]);
-        }
-        return total / 4.0f;
+        float[] equalAmps = new float[angles.length];
+        java.util.Arrays.fill(equalAmps, 1.0f);
+        return calculateUndulation(x, z, angles, offsets, freqs, equalAmps);
     }
+
 }

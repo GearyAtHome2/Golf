@@ -78,6 +78,14 @@ public class RemoteBall {
     private int            subStepCounter  = 0;
     private float          accumulator     = 0f;
     private boolean        detLandLogged   = false;
+
+    // Micro-undulation — mirrors Ball exactly. Must match Ball constants.
+    private static final float UNDULATION_ONSET_S         = 4.0f;
+    private static final float UNDULATION_SPEED_THRESHOLD = 0.8f;
+    private static final float UNDULATION_AMPLITUDE       = 0.8f;
+    private static final float UNDULATION_FREQ            = 0.6f;
+    private float rollingTimeSeconds = 0f;
+    private float undulationPhase    = 0f;
     private boolean        bounceEventPending = false;
     private Terrain.TerrainType lastBounceSurface = Terrain.TerrainType.GREEN;
 
@@ -223,13 +231,15 @@ public class RemoteBall {
                 Float.floatToRawIntBits(position.x), Float.floatToRawIntBits(position.y), Float.floatToRawIntBits(position.z),
                 Float.floatToRawIntBits(velocity.x), Float.floatToRawIntBits(velocity.y), Float.floatToRawIntBits(velocity.z),
                 Float.floatToRawIntBits(spin.x), Float.floatToRawIntBits(spin.y), Float.floatToRawIntBits(spin.z)));
-        state           = Ball.State.AIR;
-        isInitialFlight = true;
-        hitCooldown     = 0.1f;
-        waterTimer      = 0f;
-        subStepCounter  = 0;
-        accumulator    = 0f;
-        detLandLogged   = false;
+        state              = Ball.State.AIR;
+        isInitialFlight    = true;
+        hitCooldown        = 0.1f;
+        waterTimer         = 0f;
+        subStepCounter     = 0;
+        accumulator        = 0f;
+        detLandLogged      = false;
+        rollingTimeSeconds = 0f;
+        undulationPhase    = 0f;
         physicsRandom   = new Random(levelSeed);
         clearTrail();
         Gdx.app.log("DET", String.format("R SHOT_START p=%08x,%08x,%08x v=%08x,%08x,%08x",
@@ -326,22 +336,35 @@ public class RemoteBall {
                 state = Ball.State.STATIONARY;
             }
         } else {
-            float terrainHeight = Ball.q(terrain.getHeightAt(position.x, position.z) + BALL_RADIUS / 3f);
-            if ((state == Ball.State.ROLLING && position.y <= terrainHeight + 0.05f)
-                    || position.y < terrainHeight) {
-                handleTerrainContact(delta, terrain, terrainHeight);
-                position.add(tempV1.set(velocity).scl(delta));
-            } else {
-                state = Ball.State.AIR;
-                Vector3 windAtH = BallPhysics.getWindAtHeight(wind, position.y);
-                velocity.add(tempV1.setZero()
-                        .add(BallPhysics.getGravityForce(GRAVITY))
-                        .add(BallPhysics.getAirDrag(velocity, windAtH, AIR_DRAG_COEFF))
-                        .add(BallPhysics.getMagnusForce(velocity, windAtH, spin, LIFT_COEFF, SIDE_COEFF))
-                        .scl(delta));
-                if (!handleAirCollisions(terrain)) applyAirMovement(delta, terrain);
-                if (Ball.q(velocity.len()) > 0.1f) {
-                    spin.scl(Math.max(0f, Ball.q(1f - (0.05f + velocity.len2() * 0.0002f) * delta)));
+            boolean onBuildingTop = false;
+            float buildingTopY = getBuildingTopY(terrain);
+            if (!Float.isNaN(buildingTopY)) {
+                float bTopH = buildingTopY + BALL_RADIUS;
+                if ((state == Ball.State.ROLLING && position.y <= bTopH + 0.05f) || position.y < bTopH) {
+                    handleTerrainContact(delta, terrain, bTopH);
+                    position.add(tempV1.set(velocity).scl(delta));
+                    onBuildingTop = true;
+                }
+            }
+
+            if (!onBuildingTop) {
+                float terrainHeight = Ball.q(terrain.getHeightAt(position.x, position.z) + BALL_RADIUS / 3f);
+                if ((state == Ball.State.ROLLING && position.y <= terrainHeight + 0.05f)
+                        || position.y < terrainHeight) {
+                    handleTerrainContact(delta, terrain, terrainHeight);
+                    position.add(tempV1.set(velocity).scl(delta));
+                } else {
+                    state = Ball.State.AIR;
+                    Vector3 windAtH = BallPhysics.getWindAtHeight(wind, position.y);
+                    velocity.add(tempV1.setZero()
+                            .add(BallPhysics.getGravityForce(GRAVITY))
+                            .add(BallPhysics.getAirDrag(velocity, windAtH, AIR_DRAG_COEFF))
+                            .add(BallPhysics.getMagnusForce(velocity, windAtH, spin, LIFT_COEFF, SIDE_COEFF))
+                            .scl(delta));
+                    if (!handleAirCollisions(terrain)) applyAirMovement(delta, terrain);
+                    if (Ball.q(velocity.len()) > 0.1f) {
+                        spin.scl(Math.max(0f, Ball.q(1f - (0.05f + velocity.len2() * 0.0002f) * delta)));
+                    }
                 }
             }
         }
@@ -381,7 +404,7 @@ public class RemoteBall {
                         // Mirror Ball.java fix: use full normal so steep walls give upward impulse
                         Vector3 bn = new Vector3(Ball.q(n.x), Ball.q(n.y), Ball.q(n.z));
                         velocity.set(BallPhysics.calculateBounceWithSpin(
-                                velocity, bn, spin, BOUNCE_RESTITUTION, 0.4f, 0f));
+                                velocity, bn, spin, BOUNCE_RESTITUTION, 0.4f, 0f, 0f, 1.0f, "REMOTE_WALL"));
                         Vector3 wn = new Vector3(n.x, 0, n.z).nor();
                         wn.set(Ball.q(wn.x), 0f, Ball.q(wn.z));
                         if (wn.len() > 0.05f) position.add(tempV1.set(wn).scl(0.15f));
@@ -419,7 +442,7 @@ public class RemoteBall {
             } else {
                 position.add(tempV1.scl(0.4f));
                 velocity.set(BallPhysics.calculateBounceWithSpin(
-                        velocity, tempV1, spin, 0.3f, type.kineticFriction, type.softness));
+                        velocity, tempV1, spin, 0.3f, type.kineticFriction, type.softness, type.rollingResistance, type.contactAbsorption, type.name() + "_CLIFF"));
             }
             return;
         }
@@ -442,16 +465,40 @@ public class RemoteBall {
             }
             isInitialFlight = false;
             velocity.set(BallPhysics.calculateBounceWithSpin(
-                    velocity, normal, spin, type.restitution, type.kineticFriction, type.softness));
+                    velocity, normal, spin, type.restitution, type.kineticFriction, type.softness, type.rollingResistance, type.contactAbsorption, "REMOTE_" + type.name()));
             state = Ball.State.CONTACT;
             bounceEventPending = true;
             lastBounceSurface  = type;
         } else {
+            boolean wasNotRolling = (state != Ball.State.ROLLING);
             state = Ball.State.ROLLING;
+            if (wasNotRolling) { rollingTimeSeconds = 0f; undulationPhase = 0f; }
+            rollingTimeSeconds += delta;
             vTangent.set(velocity).sub(tempV1.set(normal).scl(velocity.dot(normal)));
             BallPhysics.resolveRollingSpin(vTangent, spin, normal, type, delta);
             vTangent.add(BallPhysics.getSlopeForce(BallPhysics.getGravityForce(GRAVITY), normal).scl(delta))
                     .add(BallPhysics.getRollingFriction(vTangent, normal, type, GRAVITY).scl(delta));
+            // Decay spin in sync with rolling friction — mirrors Ball to prevent motor effect on topspin shots.
+            float rrSM = Ball.q(spin.len());
+            if (rrSM > 0.0001f) {
+                float rrA = (type.kineticFriction * Math.abs(normal.y * GRAVITY)) + (type.rollingResistance * Ball.q(vTangent.len()));
+                spin.scl(Math.max(0f, rrSM - (rrA / BALL_RADIUS) * delta) / rrSM);
+            }
+            // Micro-undulation — mirrors Ball exactly. Excluded on GREEN.
+            if (type != Terrain.TerrainType.GREEN && rollingTimeSeconds > UNDULATION_ONSET_S) {
+                float undulSpeed = Ball.q(vTangent.len());
+                if (undulSpeed < UNDULATION_SPEED_THRESHOLD) {
+                    undulationPhase += UNDULATION_FREQ * delta;
+                    float rampIn  = Math.min((rollingTimeSeconds - UNDULATION_ONSET_S) / 2.0f, 1.0f);
+                    float boost   = UNDULATION_AMPLITUDE * ((MathUtils.sin(undulationPhase) + 1f) / 2f) * rampIn;
+                    float extraDv = type.rollingFriction * boost * Math.abs(normal.y * GRAVITY) * delta;
+                    if (extraDv >= undulSpeed) {
+                        vTangent.setZero();
+                    } else if (undulSpeed > 0.001f) {
+                        vTangent.mulAdd(tempV1.set(vTangent).nor().scl(-1f), extraDv);
+                    }
+                }
+            }
             velocity.set(vTangent);
         }
 
@@ -506,6 +553,19 @@ public class RemoteBall {
                 break;
             }
         }
+    }
+
+    private float getBuildingTopY(Terrain terrain) {
+        for (com.gearygolf.golf.terrain.objects.Monolith m : terrain.getMonolithsAt(position.x, position.z)) {
+            float topWorldY = m.getPosition().y + m.getHeight();
+            float dx = position.x - m.getPosition().x;
+            float dz = position.z - m.getPosition().z;
+            float rot = m.getRotationY();
+            float localX = rot != 0 ? dx * MathUtils.cosDeg(-rot) - dz * MathUtils.sinDeg(-rot) : dx;
+            float localZ = rot != 0 ? dx * MathUtils.sinDeg(-rot) + dz * MathUtils.cosDeg(-rot) : dz;
+            if (Math.abs(localX) <= m.getWidth() / 2f && Math.abs(localZ) <= m.getDepth() / 2f) return topWorldY;
+        }
+        return Float.NaN;
     }
 
     private void handleFlagPoleCollision(Terrain terrain) {

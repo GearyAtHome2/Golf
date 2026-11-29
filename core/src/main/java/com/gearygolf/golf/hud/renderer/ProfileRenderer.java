@@ -52,7 +52,7 @@ public class ProfileRenderer {
     private float panelX, panelY;
 
     // Button hit areas for the overview page — updated each render
-    private final float[] btnTopY   = new float[5]; // y passed to font.draw (LibGDX top-of-text in world coords)
+    private final float[] btnTopY   = new float[GameConfig.Difficulty.values().length];
     private float btnX, btnW;
 
     // Back-button hit area for the detail page
@@ -124,6 +124,7 @@ public class ProfileRenderer {
             pro.add(new RoundHistoryService.Round(proScores[i], now - i * week));
         data.put(GameConfig.Difficulty.PRO, pro);
 
+        data.put(GameConfig.Difficulty.SCRATCH, new ArrayList<>());
         data.put(GameConfig.Difficulty.TOUR_PRO, new ArrayList<>());
 
         checkAllDone();

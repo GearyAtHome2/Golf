@@ -839,6 +839,21 @@ public void renderInstructions(GameInputProcessor input) {
         spinIndicator.reset();
     }
 
+    /**
+     * Auto-populate spindicator Y for the given club's natural attack angle.
+     * Maps naturalAttackAngleDeg to the spindicator's ±1 Y range via the same
+     * coefficient used in executeShot: attackAngle = tempSpin.y × −20.
+     * X is left unchanged (player's sidespin choice).
+     */
+    public void autoPopulateSpinY(float naturalAttackAngleDeg) {
+        // Invert the quadratic: attackAngle = tempSpin.y × −20, tempSpin.y = sign(dot.y) × |dot.y|^2.8
+        // So: dot.y = sign(target) × |target|^(1/2.8)
+        float target = naturalAttackAngleDeg / -20.0f;
+        float y = Math.signum(target) * (float) Math.pow(Math.abs(target), 1.0f / 2.8f);
+        this.spinDot.y = MathUtils.clamp(y, -1f, 1f);
+        spinIndicator.getSpinDot().y = this.spinDot.y;
+    }
+
     public SwingUIController getSwingUIController() {
         return swingUIController;
     }
