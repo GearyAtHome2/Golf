@@ -26,7 +26,7 @@ public class Ball {
     private static final float GRAVITY = -9.81f;
     private static final float AIR_DRAG_COEFF = 0.0042f;      // reduced from 0.0048 — base drag offset; see SPIN_DRAG_COEFF
     private static final float SPIN_DRAG_COEFF = 0.0003f;     // spin thickens the boundary layer, raising effective drag coefficient
-    private static final float LIFT_COEFF = 8.0f;
+    private static final float LIFT_COEFF = 10.0f;
     private static final float SIDE_COEFF = 5.0f;
     private static final float STOP_SPEED = 0.15f;
     private static final float MIN_BOUNCE_VY = 0.5f;
@@ -41,7 +41,7 @@ public class Ball {
     /** F-032: Speed-dependent spin decay multiplier. Lower = spin survives longer into flight.
      *  Revert to 0.00008f to restore original behaviour. */
     private static final float SPIN_DECAY_SPEED_SENSITIVITY = 0.000045f;
-    private static final float SPIN_SELF_DECAY_COEFF = 0.0002f;  // aerodynamic braking on spin — high spin decays faster, selectively penalising stingers
+    private static final float SPIN_SELF_DECAY_COEFF = 0.00005f; // aerodynamic braking on spin; reduced from 0.0002 — was over-penalising high-spin shots (stingers)
     private static final float SPIN_BASE_DECAY = 0.03f;
     private static final float SPIN_LOG_INTERVAL = 0.1f;
 
@@ -321,6 +321,9 @@ public class Ball {
                 flightApexHDist = Vector2.dst(position.x, position.z, flightLaunchPos.x, flightLaunchPos.z);
                 flightApexHeight = position.y - flightLaunchPos.y;
                 flightApexSpinFrac = (flightLaunchSpinMag > 0.01f) ? spin.len() / flightLaunchSpinMag : 0f;
+                Gdx.app.log("TRAJ", String.format(
+                        "APEX    t=%.2fs  height=+%.1f  hDist=%.1f  |spin|=%.1f (%.0f%% of launch spin)",
+                        flightTime, flightApexHeight, flightApexHDist, spin.len(), flightApexSpinFrac * 100f));
             }
             flightPrevVY = velocity.y;
 
@@ -429,6 +432,10 @@ public class Ball {
                 float hSpeed = (float) Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
                 float landingAngleDeg = (float)(Math.atan2(Math.abs(velocity.y), hSpeed) * MathUtils.radiansToDegrees);
                 float spinRetention = (flightLaunchSpinMag > 0.01f) ? spin.len() / flightLaunchSpinMag : 0f;
+                Gdx.app.log("TRAJ", String.format(
+                        "LAND    t=%.2fs  carry=%.1f  landAngle=%.1f°  apexH=+%.1f  apexAt=%.0f%%carry  |spin|=%.1f (%.0f%% retained)",
+                        flightTime, totalHDist, landingAngleDeg, flightApexHeight, apexFraction * 100f,
+                        spin.len(), spinRetention * 100f));
             }
             if (spinLoggingEnabled) {
                 float hDist = Vector2.dst(position.x, position.z, spinLogLaunchPos.x, spinLogLaunchPos.z);
@@ -706,6 +713,14 @@ public class Ball {
         flightLaunchSpinMag = spin.len();
         Gdx.app.log("ROLLOUT", String.format("LAUNCH  spd=%5.1f  spin=%5.1f",
                 velocity.len(), spin.len()));
+        float launchSpd = velocity.len();
+        float launchAngle = launchSpd > 0.001f
+                ? (float)(Math.asin(Math.min(velocity.y / launchSpd, 1f)) * MathUtils.radiansToDegrees)
+                : 0f;
+        float launchHSpd = (float) Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
+        Gdx.app.log("TRAJ", String.format(
+                "LAUNCH  spd=%.1f  hSpd=%.1f  vSpd=%+.1f  launchAngle=%.1f°  |spin|=%.1f",
+                launchSpd, launchHSpd, velocity.y, launchAngle, spin.len()));
     }
 
     /** Reset to the snapshotted shot start and re-enter flight. No-op if no shot has been fired yet. */

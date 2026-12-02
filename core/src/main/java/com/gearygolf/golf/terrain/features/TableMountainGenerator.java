@@ -36,7 +36,7 @@ public class TableMountainGenerator {
     private final float wallWidth;       // cliff slope width in cells: 12–16
     private final float mtnCenterDelta;  // raw lateral offset from 42% of SIZE_Z: ±50 cells
                                          // clamped in apply() to enforce 190-yd near-edge limit
-    private final float mtnHalfLen;      // half the mountain depth: 56–84 cells
+    private final float mtnHalfLen;      // half the mountain depth: 36–42 cells
 
     // Low-frequency wall-edge wobble (per column X)
     private final float wobAmp;
@@ -103,11 +103,11 @@ public class TableMountainGenerator {
         this.data = data;
         this.rng  = new Random(data.getSeed());
 
-        plateauH         = 39f + rng.nextFloat() * 10f;
+        plateauH         = 30f + rng.nextFloat() * 10f;
         baseH            = 1f  + rng.nextFloat() * 4f;
         wallWidth        = 12f + rng.nextFloat() * 4f;
         mtnCenterDelta   = (rng.nextFloat() * 2f - 1f) * 50f;
-        mtnHalfLen       = 70f * (0.8f + rng.nextFloat() * 0.4f);  // 56–84 cells
+        mtnHalfLen       = 36f + rng.nextFloat() * 6f;      // 36–42 cells → full depth 72–84 yd → flat top 40–60 yd
 
         // parabolaStrength consumed from rng to preserve seed sequence; no longer
         // applied — steppes replace the dome shape.
@@ -227,12 +227,11 @@ public class TableMountainGenerator {
         int SIZE_X = map.length;
         int SIZE_Z = map[0].length;
 
-        // ── Constrain mtnCenterDelta so the front face is always reachable with a super 5-iron (~229 yd) ──
-        // Anchor to centre-x (no skew benefit) and subtract worst-case wall wobble,
-        // so frontTop at centre-x ≤ teeZ + 140 yd even after max positive wobble.
-        // Mountain is kept deliberately close so its taller profile blocks flat driver trajectories.
+        // ── Constrain mtnCenterDelta so front face is 75–130 yd from tee ──────────────────────────────
+        // Shorter/closer mountain: a wedge or long iron can reach the top; lower lofts cannot.
+        // maxDelta: frontFoot (mtnStart + max wobble) ≤ 130 yd → delta ≤ 130 - SIZE_Z*0.42 + mtnHalfLen - wobbleMax
         float wobbleMax = wobAmp + wobHighAmp;
-        float maxDelta = 155f - SIZE_Z * 0.37f + mtnHalfLen - wallWidth - wobbleMax;
+        float maxDelta = 130f - SIZE_Z * 0.42f + mtnHalfLen - wobbleMax;
         // minDelta: ensures the front plateau edge is never more than 250 yards from the green.
         // gap = SIZE_Z*0.43 - delta + mtnHalfLen - wallWidth; solving gap ≤ 250 gives:
         float minDelta = SIZE_Z * 0.43f + mtnHalfLen - wallWidth - 250f;

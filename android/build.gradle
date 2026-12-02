@@ -50,8 +50,8 @@ android {
         applicationId "com.gearygolf.golf"
         minSdk 24
         targetSdk 36
-        versionCode 34
-        versionName "34 - spin/bounce tweak, tiered greens"
+        versionCode 35
+        versionName "35 - green visual update, map tweaks"
 
         // Read secrets from android/key.properties (gitignored — never commit that file).
         def keyProps = new Properties()
