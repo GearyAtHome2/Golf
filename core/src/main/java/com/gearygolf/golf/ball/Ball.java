@@ -41,7 +41,7 @@ public class Ball {
     /** F-032: Speed-dependent spin decay multiplier. Lower = spin survives longer into flight.
      *  Revert to 0.00008f to restore original behaviour. */
     private static final float SPIN_DECAY_SPEED_SENSITIVITY = 0.000045f;
-    private static final float SPIN_SELF_DECAY_COEFF = 0.00005f; // aerodynamic braking on spin; reduced from 0.0002 — was over-penalising high-spin shots (stingers)
+    private static final float SPIN_SELF_DECAY_COEFF = 4.6e-7f; // aerodynamic braking on spin; magnitude-CUBED term — calibrated so neutral (~219 spin) decays same as before, stingers (~438) decay ~2× faster
     private static final float SPIN_BASE_DECAY = 0.03f;
     private static final float SPIN_LOG_INTERVAL = 0.1f;
 
@@ -312,7 +312,7 @@ public class Ball {
                     .scl(delta));
 
             if (!handleAirCollisions(terrain)) applyAirMovement(delta, terrain);
-            if (q(velocity.len()) > 0.1f) spin.scl(Math.max(0f, q(1.0f - ((SPIN_BASE_DECAY + (velocity.len2() * SPIN_DECAY_SPEED_SENSITIVITY) + (q(spin.len()) * SPIN_SELF_DECAY_COEFF)) * delta))));
+            if (q(velocity.len()) > 0.1f) spin.scl(Math.max(0f, q(1.0f - ((SPIN_BASE_DECAY + (velocity.len2() * SPIN_DECAY_SPEED_SENSITIVITY) + (spin.len() * q(spin.len()) * SPIN_SELF_DECAY_COEFF)) * delta))));
 
             // Trajectory logging: track flight time and detect apex (vy sign change + → −)
             flightTime += delta;
