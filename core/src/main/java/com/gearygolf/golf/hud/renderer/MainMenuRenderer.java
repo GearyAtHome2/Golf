@@ -135,8 +135,8 @@ public class MainMenuRenderer {
             // Regular items at slots 0..regularCount, LOG OUT at regularCount+1,
             // hint text half a slot lower — +0.5 budgets for its own line height.
             case MAIN             -> TutorialPrefs.isComplete() ? 7.0f : 8.0f;
-            // 7 items, last (BACK) at slot 6.5
-            case EIGHTEEN_HOLES   -> 7.0f;
+            // 9 items: ROGUE GAUNTLET, PLAY 18, (gap) DAILY GAUNTLET, DAILY 18–PAR5, (gap) BACK at slot 9.0
+            case EIGHTEEN_HOLES   -> 9.5f;
             // 4 items, last at slot 3.5
             case PLAY_OPTIONS     -> 4.0f;
             // MAP_SELECT has its own SCROLL_WINDOW = 8 items; no further clamping needed
@@ -240,10 +240,10 @@ public class MainMenuRenderer {
 
     private void renderEighteenMenu(SpriteBatch batch, BitmapFont font, int selection, float x, float y, float s, CompetitiveSessions sessions, DailySubmissionCache dailyCache) {
         java.util.List<MenuButtonDescriptor> descs = MenuButtonResolver.resolve(MenuState.EIGHTEEN_HOLES, sessions, dailyCache);
-        // 7 items: PLAY18, DAILY18, DAILY9, DAILY PAR3, DAILY PAR4, DAILY PAR5, BACK
-        // Extra 0.5s gap before BACK to visually separate it from the daily options.
-        float[] yOffsets = {0, -s, -(s * 2), -(s * 3), -(s * 4), -(s * 5), -(s * 6.5f)};
-        for (int i = 0; i < descs.size(); i++) {
+        // 9 items: ROGUE GAUNTLET, PLAY 18, (0.5s gap) DAILY GAUNTLET, DAILY 18, DAILY 9,
+        //          DAILY PAR 3, DAILY PAR 4, DAILY PAR 5, (1.0s gap) BACK
+        float[] yOffsets = {0, -s, -(s * 2.5f), -(s * 3.5f), -(s * 4.5f), -(s * 5.5f), -(s * 6.5f), -(s * 7.5f), -(s * 9.0f)};
+        for (int i = 0; i < descs.size() && i < yOffsets.length; i++) {
             MenuButtonDescriptor d = descs.get(i);
             if (d.sparkle) drawSparkleOption(batch, font, selection == i, !d.locked, true, true, d.label, x, y + yOffsets[i]);
             else           drawOption(batch, font, selection == i, !d.locked, d.label, x, y + yOffsets[i]);

@@ -11,6 +11,7 @@ import com.gearygolf.golf.Club;
 import com.gearygolf.golf.GameConfig;
 import com.gearygolf.golf.hud.ClubInfoManager;
 import com.gearygolf.golf.input.GameInputProcessor;
+import com.gearygolf.golf.rogue.GauntletClub;
 
 public class OverlayRenderer {
     private final InstructionRenderer instructionRenderer = new InstructionRenderer();
@@ -55,8 +56,17 @@ public class OverlayRenderer {
                 ClubInfoManager.getClubDescription(club),
                 ClubInfoManager.getCarryDistanceInfo(club),
                 ClubInfoManager.getPowerInfo(club),
-                ClubInfoManager.getLoftInfo(club)
+                ClubInfoManager.getLoftInfo(club),
+                ClubInfoManager.getSpinInfo(club),
+                ClubInfoManager.getDifficultyInfo(club)
         );
+    }
+
+    /** Gauntlet-only: larger lower-half info box showing name, art placeholder, stats, and augment slots. */
+    public void renderGauntletDetail(SpriteBatch batch, ShapeRenderer shapeRenderer, BitmapFont font, Viewport viewport, GauntletClub club) {
+        if (batch.isDrawing()) batch.end();
+        if (shapeRenderer.isDrawing()) shapeRenderer.end();
+        clubInfoRenderer.renderGauntletDetail(batch, shapeRenderer, font, viewport, club);
     }
 
     private boolean isClickOutside(Viewport viewport, ClickChecker checker) {

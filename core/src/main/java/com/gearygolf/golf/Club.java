@@ -1,6 +1,6 @@
 package com.gearygolf.golf;
 
-public enum Club {
+public enum Club implements IClubStats {
     // Name, Loft, Power, BaseDiff, TeeBonus, SpinMult, NaturalAttackAngle
     //
     // Lofts: real-world modern cavity-back lofts.
@@ -17,13 +17,13 @@ public enum Club {
     //   averages for normal swings (not stingers). Player can adjust ±9° via drag/dial.
     DRIVER  ("Driver",         10.5f, 44.3f,  1.9f,  0.6f, 0.55f,  1.5f),  // ~360
     WOOD_3  ("3 Wood",         15.0f, 38.3f,  1.7f,  0.4f, 0.63f, -1.0f),  // ~335
-    IRON_2  ("2 Iron",         14.5f, 33.9f,  1.9f,  0.1f, 1.00f, -2.5f),  // ~300 (anchor)
+    IRON_2  ("2 Iron",         14.5f, 32.9f,  1.9f,  0.1f, 1.00f, -3.2f),  // ~300 (anchor)
     WOOD_5  ("5 Wood",         18.0f, 33.8f,  1.65f, 0.3f, 0.65f, -0.5f),  // ~310
-    IRON_3  ("3 Iron",         20.0f, 28.6f,  1.75f, 0.1f, 1.00f, -3.0f),  // ~275
-    HYBRID_3("3 Hybrid",       22.0f, 28.7f,  1.60f, 0.3f, 0.65f,  0.0f),  // ~275 (higher launch, neutral attack = hybrid sweep; lands steep, low run-out)
-    IRON_4  ("4 Iron",         24.0f, 25.4f,  1.6f,  0.0f, 1.00f, -3.5f),  // ~251
-    IRON_5  ("5 Iron",         27.0f, 23.0f,  1.4f,  0.0f, 1.00f, -4.0f),  // ~229
-    IRON_6  ("6 Iron",         31.0f, 20.8f,  1.3f,  0.0f, 1.00f, -4.0f),  // ~208
+    IRON_3  ("3 Iron",         20.0f, 27.6f,  1.75f, 0.1f, 1.00f, -3.0f),  // ~275
+    HYBRID_3("3 Hybrid",       22.0f, 28.7f,  1.60f, 0.3f, 0.55f,  0.0f),  // ~275 (higher launch, neutral attack = hybrid sweep; more roll-out than 3i)
+    IRON_4  ("4 Iron",         24.0f, 24.6f,  1.6f,  0.0f, 1.00f, -3.5f),  // ~251
+    IRON_5  ("5 Iron",         27.0f, 22.4f,  1.4f,  0.0f, 1.00f, -4.0f),  // ~229
+    IRON_6  ("6 Iron",         31.0f, 20.3f,  1.3f,  0.0f, 1.00f, -4.0f),  // ~208
     IRON_7  ("7 Iron",         35.0f, 19.0f,  1.2f,  0.0f, 1.00f, -4.3f),  // ~188
     IRON_8  ("8 Iron",         39.0f, 17.5f,  1.1f,  0.0f, 1.00f, -4.5f),  // ~169
     IRON_9  ("9 Iron",         43.0f, 16.4f,  1.0f,  0.0f, 1.00f, -4.5f),  // ~151
@@ -56,4 +56,15 @@ public enum Club {
         this.spinMult = spinMult;
         this.naturalAttackAngleDeg = naturalAttackAngleDeg;
     }
+
+    // ── IClubStats ───────────────────────────────────────────────────────────
+
+    @Override public Club   getBase()                  { return this; }
+    @Override public String getDisplayName()           { return name; }
+    @Override public float  getLoft()                  { return loft; }
+    @Override public float  getPowerMult()             { return powerMult; }
+    @Override public float  getBaseDifficulty()        { return baseDifficulty; }
+    @Override public float  getTeeBonus()              { return teeBonus; }
+    @Override public float  getSpinMult()              { return spinMult; }
+    @Override public float  getNaturalAttackAngleDeg() { return naturalAttackAngleDeg; }
 }

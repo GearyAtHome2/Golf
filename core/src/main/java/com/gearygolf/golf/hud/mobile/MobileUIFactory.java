@@ -227,7 +227,7 @@ public class MobileUIFactory {
                 result[archetypes.length] = "BACK";
                 yield result;
             }
-            case EIGHTEEN_HOLES -> new String[]{"STANDARD 18", "DAILY 18", "DAILY 9", "DAILY PAR 3", "DAILY PAR 4", "DAILY PAR 5", "< BACK"};
+            case EIGHTEEN_HOLES -> new String[]{"PLAY ROGUE GAUNTLET", "STANDARD 18", "DAILY GAUNTLET", "DAILY 18", "DAILY 9", "DAILY PAR 3", "DAILY PAR 4", "DAILY PAR 5", "< BACK"};
             case PRACTICE -> TutorialPrefs.isComplete()
                 ? new String[]{"DRIVING RANGE", "PUTTING GREEN", "TUTORIAL", "IMPORT SHOT", "BACK"}
                 : new String[]{"DRIVING RANGE", "PUTTING GREEN", "IMPORT SHOT", "BACK"};

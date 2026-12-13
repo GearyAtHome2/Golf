@@ -18,6 +18,16 @@ public class LevelDataGenerator {
     }
 
     public static LevelData createFixedLevelData(long seed, LevelData.Archetype archetype) {
+        return createFixedLevelData(seed, archetype, 0);
+    }
+
+    /**
+     * Like {@link #createFixedLevelData(long, LevelData.Archetype)} but forces a specific par
+     * on variable-par archetypes (e.g. STANDARD_LINKS forced to par 3).
+     * Pass {@code forcedPar = 0} to use the archetype's normal random selection.
+     * Has no effect on fixed-par archetypes (their par is always determined by the spec).
+     */
+    public static LevelData createFixedLevelData(long seed, LevelData.Archetype archetype, int forcedPar) {
         LevelData data = new LevelData();
         data.setSeed(seed);
         data.setArchetype(archetype);
@@ -60,6 +70,14 @@ public class LevelDataGenerator {
             distance = spec.distanceMax > spec.distanceMin
                        ? spec.distanceMin + Math.round(r.nextFloat() * (spec.distanceMax - spec.distanceMin))
                        : spec.distanceMin;
+        } else if (forcedPar > 0) {
+            // Variable-par archetype with caller-specified par (e.g. gauntlet forcing par 3).
+            par = forcedPar;
+            int dMin, dMax;
+            if      (par == 3) { dMin = spec.par3DistMin; dMax = spec.par3DistMax; }
+            else if (par == 4) { dMin = spec.par4DistMin; dMax = spec.par4DistMax; }
+            else               { dMin = spec.par5DistMin; dMax = spec.par5DistMax; }
+            distance = dMin + Math.round(r.nextFloat() * (dMax - dMin));
         } else {
             // Variable-par archetype: pick par uniformly from available options,
             // then sample distance from that par's dedicated range.

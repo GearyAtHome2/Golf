@@ -121,7 +121,9 @@ public final class MenuButtonResolver {
             : (dailyPar5 != null ? "CONTINUE DAILY PAR 5 (1/1)" : "DAILY PAR 5"));
 
         return Arrays.asList(
+            MenuButtonDescriptor.enabled("PLAY ROGUE GAUNTLET"),
             new MenuButtonDescriptor(play18Label,  false,    false),
+            new MenuButtonDescriptor("DAILY GAUNTLET", false, true),
             new MenuButtonDescriptor(daily18Label, daily18Done, !daily18Done),
             new MenuButtonDescriptor(daily9Label,  daily9Done,  !daily9Done),
             new MenuButtonDescriptor(par3Label,    par3Done,    !par3Done),

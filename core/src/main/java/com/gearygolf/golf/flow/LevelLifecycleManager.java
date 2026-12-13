@@ -83,6 +83,7 @@ public class LevelLifecycleManager {
 
     private GameState gameplayState          = GameState.PLAYING;
     private LevelData.Archetype selectedArchetype = null;
+    private int nextForcedPar                = 0;
     private ShotExportPacket.ShotReplayData pendingShotReplay = null;
     private boolean shotReplayReady          = false;
     private boolean showImportRetryPrompt    = false;
@@ -144,6 +145,8 @@ public class LevelLifecycleManager {
     public ShotExportPacket.ShotReplayData getPendingShotReplay() { return pendingShotReplay; }
     public void    setShotReplayReady(boolean v)           { shotReplayReady = v; }
     public void    setSelectedArchetype(LevelData.Archetype a) { selectedArchetype = a; }
+    /** Forces a specific par on the next variable-par archetype load. Resets to 0 after one use. */
+    public void    setNextForcedPar(int par)                   { nextForcedPar = par; }
 
     // -------------------------------------------------------------------------
     // Level loading entry points
@@ -221,7 +224,9 @@ public class LevelLifecycleManager {
             return new LevelFactory.LevelCreationResult(generator, data, Club.DRIVER, data.getWaterLevel(), data.getDistance());
         } else if (mode == LevelFactory.GameMode.PLAYING && selectedArchetype != null) {
             long seed = (manualSeed == -1) ? System.nanoTime() : manualSeed;
-            LevelData data = LevelDataGenerator.createFixedLevelData(seed, selectedArchetype);
+            int forcedPar = nextForcedPar;
+            nextForcedPar = 0;
+            LevelData data = LevelDataGenerator.createFixedLevelData(seed, selectedArchetype, forcedPar);
             ITerrainGenerator generator = LevelFactory.createGeneratorForData(data);
             hud.resetShots();
             return new LevelFactory.LevelCreationResult(generator, data, Club.DRIVER, data.getWaterLevel(), data.getDistance());
@@ -363,6 +368,7 @@ public class LevelLifecycleManager {
     private static boolean isGameplayState(GameState state) {
         return state == GameState.PLAYING      || state == GameState.COMPETITIVE
             || state == GameState.PRACTICE_RANGE || state == GameState.PUTTING_GREEN
-            || state == GameState.DETERM_TEST  || state == GameState.SHOT_REPLAY;
+            || state == GameState.DETERM_TEST  || state == GameState.SHOT_REPLAY
+            || state == GameState.ROGUE_GAUNTLET;
     }
 }

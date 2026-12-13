@@ -12,6 +12,7 @@ import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.gearygolf.golf.Club;
+import com.gearygolf.golf.IClubStats;
 import com.gearygolf.golf.hud.HUD;
 import com.gearygolf.golf.hud.SwingGestureAnalyser;
 import com.gearygolf.golf.hud.SwingResult;
@@ -70,15 +71,17 @@ public class ShotController {
     private static final float ATK_PENALTY_MAX_DEG   = 9.0f;
     private float shotLeadTimer = 0f;
     private MinigameResult pendingResult;
-    private Club pendingClub;
+    private IClubStats pendingClub;
     private float pendingPower;
 
     private float animationTimer = 0f;
     private ShotDifficulty currentDifficulty;
     private boolean swingModeNew = false;
     private boolean perfectShotEnabled = false;
+    private boolean carryTestShotPending = false;
+    public void setCarryTestShotPending(boolean v) { this.carryTestShotPending = v; }
     private Terrain.TerrainType lastTerrainType = Terrain.TerrainType.FAIRWAY;
-    private Club shotStartClub = Club.DRIVER;
+    private IClubStats shotStartClub = Club.DRIVER;
     /** Difficulty and contact parameters — updated once per shot via setDifficultyParams(). */
     private SwingDifficultyCalculator difficultyParams = SwingDifficultyCalculator.DEFAULTS;
 
@@ -154,7 +157,7 @@ public class ShotController {
         projectionVector.set(0, 0, 0);
     }
 
-    public boolean update(float delta, Ball ball, Vector3 camDir, Club club, HUD hud, SwingUIController swingUI, Terrain terrain, GameInputProcessor input) {
+    public boolean update(float delta, Ball ball, Vector3 camDir, IClubStats club, HUD hud, SwingUIController swingUI, Terrain terrain, GameInputProcessor input) {
         animationTimer += delta;
         if (cancelCooldown > 0) cancelCooldown -= delta;
 
@@ -196,10 +199,10 @@ public class ShotController {
             // MAX during the minigame: instant best-achievable shot — practice range only.
             if (perfectShotEnabled && input.isActionJustPressed(GameInputProcessor.Action.MAX_POWER_SHOT)) {
                 MinigameResult best = new MinigameResult();
-                if      (club.baseDifficulty >= 1.6f) { best.rating = MinigameResult.Rating.PERFECTION; }
-                else if (club.baseDifficulty >= 1.3f) { best.rating = MinigameResult.Rating.SUPER;      }
-                else if (club.baseDifficulty >= 1.0f) { best.rating = MinigameResult.Rating.GREAT;      }
-                else                                  { best.rating = MinigameResult.Rating.GOOD;        }
+                if      (club.getBaseDifficulty() >= 1.6f) { best.rating = MinigameResult.Rating.PERFECTION; }
+                else if (club.getBaseDifficulty() >= 1.3f) { best.rating = MinigameResult.Rating.SUPER;      }
+                else if (club.getBaseDifficulty() >= 1.0f) { best.rating = MinigameResult.Rating.GREAT;      }
+                else                                        { best.rating = MinigameResult.Rating.GOOD;        }
                 best.powerMod = 1.0f; // pendingPower=MAX_POWER already at full charge; Club.powerMult has tier baked in
                 best.accuracy = 0f; best.loftMult = 1.0f; best.tempoSpinMult = 1.0f;
                 lockedSpin.set(swingModeNew ? 0f : hud.getSpinOffset().x,
@@ -261,7 +264,7 @@ public class ShotController {
                             pendingPower, pendingPower / MAX_POWER * 100f));
                     pendingResult = convertSwingResult(swingResult,
                             lastTerrainType,
-                            shotStartClub == Club.PUTTER,
+                            shotStartClub.getBase() == Club.PUTTER,
                             shotStartClub);
                     if (pendingResult == null) {
                         // Complete whiff — too far from expected impact time.
@@ -297,8 +300,8 @@ public class ShotController {
         }
 
         currentDifficulty = terrain.getShotDifficulty(ball.getPosition().x, ball.getPosition().z, lockedCamDir);
-        currentDifficulty.clubDifficulty = MathUtils.clamp(club.powerMult / 20f, 1.0f, 2.0f);
-        if (club == Club.SWEDGE && terrain.getTerrainTypeAt(ball.getPosition().x, ball.getPosition().z) == Terrain.TerrainType.SAND) {
+        currentDifficulty.clubDifficulty = MathUtils.clamp(club.getPowerMult() / 20f, 1.0f, 2.0f);
+        if (club.getBase() == Club.SWEDGE && terrain.getTerrainTypeAt(ball.getPosition().x, ball.getPosition().z) == Terrain.TerrainType.SAND) {
             currentDifficulty.terrainDifficulty *= 0.5f; // Sand wedge specialist: ~4.6 → ~2.3 (comparable to rough)
         }
         Vector2 spinOffset = hud.getSpinOffset();
@@ -315,6 +318,27 @@ public class ShotController {
                 phase = ShotPhase.WAITING;
                 lockTimer = 0;
             }
+            return false;
+        }
+
+        // Carry test: bypass charge/minigame and fire a perfect shot directly from IDLE.
+        if (carryTestShotPending && phase == ShotPhase.IDLE && ball.getState() == Ball.State.STATIONARY) {
+            carryTestShotPending = false;
+            MinigameResult best = new MinigameResult();
+            if      (club.getBaseDifficulty() >= 1.6f) { best.rating = MinigameResult.Rating.PERFECTION; }
+            else if (club.getBaseDifficulty() >= 1.3f) { best.rating = MinigameResult.Rating.SUPER;      }
+            else if (club.getBaseDifficulty() >= 1.0f) { best.rating = MinigameResult.Rating.GREAT;      }
+            else                                        { best.rating = MinigameResult.Rating.GOOD;        }
+            best.powerMod = 1.0f; best.accuracy = 0f; best.loftMult = 1.0f; best.tempoSpinMult = 1.0f;
+            lockedSpin.set(swingModeNew ? 0f : hud.getSpinOffset().x,
+                           swingModeNew ? 0f : hud.getSpinOffset().y);
+            isSpinLocked = true;
+            lockedCamDir.set(camDir);
+            pendingResult = best; pendingClub = club; pendingPower = MAX_POWER;
+            phase = ShotPhase.PENDING_SHOT;
+            hud.incrementShots();
+            if (soundManager != null) soundManager.playBallStrike(clubSoundCategory(club), 1.0f);
+            shotLeadTimer = SHOT_SOUND_LEAD;
             return false;
         }
 
@@ -363,7 +387,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         this.isSpinLocked = true;
     }
 
-    private void executeShot(Ball ball, Vector3 aimDirFreeform, Club club, float power, Vector2 spin, Terrain terrain, MinigameResult result) {
+    private void executeShot(Ball ball, Vector3 aimDirFreeform, IClubStats club, float power, Vector2 spin, Terrain terrain, MinigameResult result) {
         float rawR = MathUtils.clamp(spin.len(), 0f, 1f);
 
         // Edge-of-face mis-hit factor: essentially zero until the last 8% of spindicator radius,
@@ -388,14 +412,14 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // Smooth approach to 80° cap — beyond 65° each additional raw degree contributes less,
         // asymptotically approaching 80°. Stops chunks going backwards without a hard cutoff feel.
         // Negative loft (tops) allowed down to -15° — Ball grace period handles floor collision.
-        float rawLoft = club.loft * result.loftMult + result.loftDeltaDeg;
+        float rawLoft = club.getLoft() * result.loftMult + result.loftDeltaDeg;
         float effectiveLoft;
         if (rawLoft > 65f) {
             effectiveLoft = 65f + (rawLoft - 65f) * 15f / (15f + (rawLoft - 65f));
         } else {
             effectiveLoft = Math.max(rawLoft, -15f);
         }
-        if (Math.abs(effectiveLoft - club.loft) > 0.5f) {
+        if (Math.abs(effectiveLoft - club.getLoft()) > 0.5f) {
             float hLen = (float) Math.sqrt(tempV1.x * tempV1.x + tempV1.z * tempV1.z);
             if (hLen > 0.001f) {
                 float newAngleRad = effectiveLoft * MathUtils.degreesToRadians;
@@ -411,8 +435,8 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // New swing already has this bonus baked into result.loftDeltaDeg via TeeSwingModifier.
         // Must come after the loft re-tilt block above so the spindicator adjustment is preserved.
         Terrain.TerrainType terrainType = terrain.getTerrainTypeAt(lastBallPos.x, lastBallPos.z);
-        if (!swingModeNew && terrainType == Terrain.TerrainType.TEE && club != Club.PUTTER) {
-            float teeLoftBonus = 6f * club.teeBonus / 0.6f;
+        if (!swingModeNew && terrainType == Terrain.TerrainType.TEE && club.getBase() != Club.PUTTER) {
+            float teeLoftBonus = 6f * club.getTeeBonus() / 0.6f;
             if (teeLoftBonus > 0.01f) {
                 float currentLaunch = (float) Math.asin(MathUtils.clamp(tempV1.y, -1f, 1f)) * MathUtils.radiansToDegrees;
                 float targetLaunch  = currentLaunch + teeLoftBonus;
@@ -436,7 +460,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
 
         // Power: smooth base off-centre penalty + sharp edge penalty, capped at 75%
         float powerPenalty = Math.min(0.75f, (float) Math.pow(rawR, 6) * 0.40f + edgeFactor * 0.75f);
-        float finalPowerMult = club.powerMult * (1.0f - powerPenalty) * result.powerMod;
+        float finalPowerMult = club.getPowerMult() * (1.0f - powerPenalty) * result.powerMod;
 
         // New swing: attack angle edge penalty — mirrors spindicator rawR^6 curve.
         // Penalty starts at ATK_PENALTY_START_DEG and rises steeply to ~60% at the max range.
@@ -459,7 +483,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         ball.hit(tempV1, power, launchLoft, finalPowerMult, result.rating);
         // Putts are struck nearly horizontal — cancel the 0.05f launch height so the ball
         // enters rolling immediately without an air-phase bounce.
-        if (club == Club.PUTTER) ball.getPosition().y -= 0.05f;
+        if (club.getBase() == Club.PUTTER) ball.getPosition().y -= 0.05f;
         if (soundManager != null) soundManager.startFlightSound(result.rating);
 
         tempV2.set(aimDirFreeform.x, 0, aimDirFreeform.z).nor();
@@ -470,10 +494,17 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // Old swing mode leaves it at 0 and derives attack from the spin dial instead.
         float attackAngle = result.attackAngleDeg != 0f
                 ? result.attackAngleDeg          // new swing: e.g. -5° for descending
-                : tempSpin.y * -13.0f;           // old swing: reduced from -20 to lower absolute spin at landing; LIFT_COEFF raised to 11 to compensate (same Magnus force, ~35% less spin)
+                : tempSpin.y * -39.0f;           // old swing: dial → degrees; quadratic maps rawR=0.92 (edge of safe zone) to ~30°, max 39° at absolute extreme
+        if (DEBUG_SHOT && result.attackAngleDeg == 0f) {
+            float edgeNormDbg = MathUtils.clamp((rawR - 0.92f) / 0.08f, 0f, 1f);
+            float edgePenPct  = (float) Math.pow(edgeNormDbg, 5) * 100f;
+            Gdx.app.log("SPIND", String.format(
+                "[%s] dotY=%.3f rawR=%.3f tempSpinY=%.3f atk=%.1f°  edgePen=%.1f%%",
+                club.getDisplayName(), spin.y, rawR, tempSpin.y, attackAngle, edgePenPct));
+        }
         // Map back to [0,1] scale used by efficiency curves (positive = descending).
         float attackQuadY = -attackAngle / 20.0f;
-        float sForce = (float) Math.sin(Math.abs(club.loft - attackAngle) * MathUtils.degreesToRadians);
+        float sForce = (float) Math.sin(Math.abs(club.getLoft() - attackAngle) * MathUtils.degreesToRadians);
         float spinCurve = (float) Math.pow(MathUtils.clamp(power / MAX_POWER, 0f, 1f), 1.5f);
         float quality = getQualityFactor(result.rating);
 
@@ -482,14 +513,14 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // Without this, sin(loft) for a LW nearly cancels the lower powerMult, leaving wedges with
         // unrealistically similar spin to irons. sqrt gives a physically motivated sub-linear scaling.
         // Reference = driver at full power (MAX_POWER × 49.0 powerMult ≈ 147.0 m/s).
-        float speedCompression = (float) Math.pow(MathUtils.clamp((power * club.powerMult) / (MAX_POWER * 49.0f), 0f, 1f), 0.70f);
+        float speedCompression = (float) Math.pow(MathUtils.clamp((power * club.getPowerMult()) / (MAX_POWER * 49.0f), 0f, 1f), 0.70f);
         // Loft-based compression reduction: at equal swing power, a high-lofted club makes oblique
         // contact with the ball, deforming it less than a low-lofted club hitting more head-on.
         // A 2-iron (14.5°) approaches the ball nearly face-on; a LW (58°) is much more oblique.
         // Factor lerps from 1.0 at 10° loft down to LOFT_COMP_MIN at 58° (wedge max loft).
         // This means mid-irons get a moderate additional spin reduction relative to long irons.
         final float LOFT_COMP_MIN = 0.85f;
-        float loftNorm = MathUtils.clamp((club.loft - 10f) / 48f, 0f, 1f); // 0 = 2i, 1 = LW
+        float loftNorm = MathUtils.clamp((club.getLoft() - 10f) / 48f, 0f, 1f); // 0 = 2i, 1 = LW
         float loftCompressionFactor = MathUtils.lerp(1.0f, LOFT_COMP_MIN, loftNorm);
         float compressionFactor = speedCompression * loftCompressionFactor;
 
@@ -501,7 +532,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // Low-loft clubs (long irons) benefit strongly from steep attack angles — stinger effect.
         // High-loft clubs generate spin naturally from loft alone; attack angle adds little extra.
         // loftFactor^2 gives a sharp curve: 2i/3i/4i keep high bonus, 9i/wedges nearly lose it.
-        float loftFactor = MathUtils.clamp(1f - (club.loft - 10f) / 45f, 0f, 1f);
+        float loftFactor = MathUtils.clamp(1f - (club.getLoft() - 10f) / 45f, 0f, 1f);
         // Long irons benefit strongly from attack angle (stinger effect, high loftFactor → high coeff).
         // Wedges also benefit — groove engagement on a downward strike — but this was near-zero before.
         // Linear loftFactor (not squared) so short irons benefit meaningfully from attack angle too.
@@ -521,11 +552,11 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         }
         attackEfficiency = MathUtils.clamp(attackEfficiency, 0f, 1f);
 
-        float backspin = (power * finalPowerMult) * sForce * 9.4f *(1.0f + (attackQuadY * attackAngleCoeff * attackAngleDamping * attackEfficiency)) * quality * spinCurve * terrainSpinMult * club.spinMult * compressionFactor;
+        float backspin = (power * finalPowerMult) * sForce * 9.4f *(1.0f + (attackQuadY * attackAngleCoeff * attackAngleDamping * attackEfficiency)) * quality * spinCurve * terrainSpinMult * club.getSpinMult() * compressionFactor;
         float sidespin = ((tempSpin.x * (power * finalPowerMult) * -10.0f * quality * spinCurve)
                         + (result.accuracy     * (power * finalPowerMult) * 8.0f * spinCurve)
                         + (result.ftSpinContrib * (power * finalPowerMult) * 5.0f * spinCurve))
-                       * terrainSpinMult * club.spinMult * compressionFactor;
+                       * terrainSpinMult * club.getSpinMult() * compressionFactor;
 
         // Edge spin reversal: crosses zero at edgeFactor=0.5, fully reversed at edgeFactor=1.
         // At the rim, backspin becomes topspin (topping the ball).
@@ -549,7 +580,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
 
         if (DEBUG_SHOT) Gdx.app.log("ShotDebug", String.format(
             "[%s] pwr=%.2f finalPwr=%.1f loft=%.1f→%.1f launch=%.1f° atk=%.1f° sForce=%.3f atkBonus=%.3f back=%.1f side=%.1f spinMult=%.2f compress=%.3f",
-            club.name, power, finalPowerMult, club.loft, effectiveLoft, launchLoft, attackAngle, sForce,
+            club.getDisplayName(), power, finalPowerMult, club.getLoft(), effectiveLoft, launchLoft, attackAngle, sForce,
             (1.0f + (attackQuadY * attackAngleCoeff * attackAngleDamping * attackEfficiency)),
             backspin, sidespin, effectiveSpinMult, compressionFactor));
         if (DEBUG_SHOT) Gdx.app.log("ShotDebug", String.format(
@@ -558,7 +589,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
             edgeFactor > 0.5f ? "EDGE-FLIP!" : edgeFactor > 0.001f ? "edge-warn" : "clean",
             attackAngleDamping));
 
-        if (club == Club.PUTTER) {
+        if (club.getBase() == Club.PUTTER) {
             float topspinOmega = (power * finalPowerMult / Ball.BALL_RADIUS) * 1.0f;
             ball.getSpin().set(projectionVector).scl(-topspinOmega);
             Gdx.app.log("PUTT", String.format("LAUNCH spd=%.2f topspinOmega=%.1f pureRolling=%.1f pos.y=%.4f",
@@ -569,7 +600,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         ball.getSpin().add(tempV2.set(Vector3.Y).scl(-sidespin));
     }
 
-    private void calculateShotVector(Vector3 out, Vector3 camDir, Club club, Vector2 spin, Terrain terrain, float accuracy) {
+    private void calculateShotVector(Vector3 out, Vector3 camDir, IClubStats club, Vector2 spin, Terrain terrain, float accuracy) {
         getQuadraticSpinOffset(spin);
         projectionVector.set(camDir.x, 0, camDir.z).nor();   // aimDir — reuse pre-allocated field
         tempV2.set(projectionVector).crs(Vector3.Y).nor();    // rightOfAim — reuse pre-allocated field
@@ -580,7 +611,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         out.set(projectionVector);
         out.rotate(Vector3.Y, (tempSpin.x * 2.5f) - (accuracy * 12.0f) - physicalKick);
 
-        if (club == Club.PUTTER) {
+        if (club.getBase() == Club.PUTTER) {
             // Project the aim direction onto the terrain plane so putts follow the slope.
             // Removes the component that would cut into the hill; the result lies on the surface.
             float dot = out.dot(terrainNormal);
@@ -589,14 +620,13 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
             return;
         }
 
-        float deloftAbility = MathUtils.clamp(1.2f - (club.loft / 45f), 0.2f, 1.2f);
-        // Split multipliers: natural attack uses 1:1 (physically correct); spindicator offset
-        // uses 2.0 to amplify the player's deliberate input (stingers launch lower, high shots higher).
-        // This lets natural attack angles be tuned for realistic neutral launches independently.
-        float spindicatorOffset = tempSpin.y * -5.0f;
-        float adjustedLoft = MathUtils.clamp(club.loft
-                + (club.naturalAttackAngleDeg * deloftAbility)
-                + (spindicatorOffset * 2.0f * deloftAbility), 0.1f, 85f);
+        float deloftAbility = MathUtils.clamp(1.2f - (club.getLoft() / 45f), 0.2f, 1.2f);
+        // Centre (spinDot.y=0) = zero attack angle. Full travel gives ±36° loft shift (×deloftAbility).
+        // Reduced from 65 → 36 (~55%) so natural attack angles (~dotY=0.1) de-loft by ~3° rather
+        // than 5.5°, keeping natural 2-iron launch near 11-12° while stingers (dotY=0.7) still
+        // launch at ~2-4°.
+        // High dot (y→+1) = steep descending blow → reduced loft → stinger trajectory.
+        float adjustedLoft = MathUtils.clamp(club.getLoft() + (tempSpin.y * -36.0f * deloftAbility), 0.1f, 85f);
 
         float angleRad = adjustedLoft * MathUtils.degreesToRadians;
         out.y = MathUtils.sin(angleRad);
@@ -613,11 +643,11 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         else tempSpin.set(0, 0);
     }
 
-    /** Maps a Club to a SoundManager category string. */
-    private static String clubSoundCategory(Club club) {
-        if (club == Club.DRIVER) return "driver";
-        if (club == Club.PUTTER) return "putter";
-        String n = club.name(); // e.g. "PWEDGE", "GWEDGE", "SWEDGE", "LWEDGE"
+    /** Maps an IClubStats to a SoundManager category string. */
+    private static String clubSoundCategory(IClubStats club) {
+        if (club.getBase() == Club.DRIVER) return "driver";
+        if (club.getBase() == Club.PUTTER) return "putter";
+        String n = club.getBase().name(); // e.g. "PWEDGE", "GWEDGE", "SWEDGE", "LWEDGE"
         if (n.contains("WEDGE")) return "wedge";
         return "iron"; // covers IRON_*, WOOD_*, HYBRID_*
     }
@@ -628,7 +658,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
      * baked into Club.powerMult via the tier multipliers ×1.50/×1.25/×1.10/×1.00).
      * Only applied to GOOD–PERFECTION; POOR and below have their own spin penalties.
      */
-    private float tierBackspinMult(MinigameResult.Rating rating, Club club) {
+    private float tierBackspinMult(MinigameResult.Rating rating, IClubStats club) {
         int ratingOrdinal = switch (rating) {
             case PERFECTION -> 0;
             case SUPER      -> 1;
@@ -637,10 +667,10 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
             default         -> -1; // POOR/TERRIBLE/ABYSMAL — skip tier debuff
         };
         if (ratingOrdinal < 0) return 1.0f;
-        int bestTier = club.baseDifficulty >= 1.6f ? 0
-                     : club.baseDifficulty >= 1.3f ? 1
-                     : club.baseDifficulty >= 1.0f ? 2
-                     :                               3;
+        int bestTier = club.getBaseDifficulty() >= 1.6f ? 0
+                     : club.getBaseDifficulty() >= 1.3f ? 1
+                     : club.getBaseDifficulty() >= 1.0f ? 2
+                     :                                     3;
         int tiersBelow = Math.max(0, ratingOrdinal - bestTier);
         return 1.0f - tiersBelow * 0.10f;
     }
@@ -657,10 +687,10 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
     }
 
     /** 0.0 = worst possible, 1.0 = best possible for this club. */
-    private float relativeQuality(MinigameResult.Rating rating, Club club) {
-        boolean hasPerfection = club.baseDifficulty >= 1.6f;
-        boolean hasSuper      = club.baseDifficulty >= 1.3f;
-        boolean hasGreat      = club.baseDifficulty >= 1.0f;
+    private float relativeQuality(MinigameResult.Rating rating, IClubStats club) {
+        boolean hasPerfection = club.getBaseDifficulty() >= 1.6f;
+        boolean hasSuper      = club.getBaseDifficulty() >= 1.3f;
+        boolean hasGreat      = club.getBaseDifficulty() >= 1.0f;
         return switch (rating) {
             case PERFECTION         -> 1.0f;
             case SUPER              -> hasPerfection ? 0.67f : 1.0f;
@@ -767,7 +797,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
      *              Shank impossible. Wide contact sweet spot (putterContactThreshold).
      *              Push/pull from path is preserved — that's putting's main mechanic.
      */
-    private MinigameResult convertSwingResult(SwingResult s, Terrain.TerrainType terrain, boolean isPutter, Club club) {
+    private MinigameResult convertSwingResult(SwingResult s, Terrain.TerrainType terrain, boolean isPutter, IClubStats club) {
         TerrainSwingModifier modifier = TerrainSwingModifier.forTerrain(terrain);
         if (s.tempoQuality < MISS_THRESHOLD) return null;
 
@@ -917,7 +947,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
             // boost while irons (teeBonus ~0.0–0.1) get proportionally less.
             // Driver (0.6) = ×1.0; 3-wood (0.4) = ×0.67; 2-iron (0.1) = ×0.17.
             if (terrain == Terrain.TerrainType.TEE && r.loftDeltaDeg != 0f) {
-                r.loftDeltaDeg *= club.teeBonus / 0.6f;
+                r.loftDeltaDeg *= club.getTeeBonus() / 0.6f;
             }
         }
 
@@ -931,12 +961,12 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // 65 × deloftAbility / 20 maps the old spindicator's ±1 Y range (= ±20° attack)
         // into the same loft delta per degree of attack angle.
         if (!isPutter) {
-            float deloftAbility = MathUtils.clamp(1.2f - (club.loft / 45f), 0.2f, 1.2f);
+            float deloftAbility = MathUtils.clamp(1.2f - (club.getLoft() / 45f), 0.2f, 1.2f);
             float attackLoftDelta = s.attackAngleDeg * (65f * deloftAbility / 20f);
             // Floor: attack angle alone can't deloft past 0.1° (same as old swing's
             // calculateShotVector clamp). Tempo-based loft changes (thin/fat in loftMult
             // and prior loftDeltaDeg) may still push below this — intentional for tops.
-            float maxDeloft = -(club.loft * r.loftMult + r.loftDeltaDeg - 0.1f);
+            float maxDeloft = -(club.getLoft() * r.loftMult + r.loftDeltaDeg - 0.1f);
             r.loftDeltaDeg  += Math.max(attackLoftDelta, maxDeloft);
             r.tempoSpinMult  *= (1.0f + (-s.attackAngleDeg * 0.025f));
             r.attackAngleDeg  = s.attackAngleDeg; // passed to executeShot for full spin calculation

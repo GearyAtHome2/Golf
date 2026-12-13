@@ -406,6 +406,8 @@ public class GameFlowController {
     // Enter-state helpers
     // -------------------------------------------------------------------------
 
+    public void enterGauntletRunOver() { changeState(GameState.ROGUE_RUN_OVER); }
+
     public void enterInstructions() {
         hud.resetInstructionScroll();
         changeState(GameState.INSTRUCTIONS);
@@ -531,7 +533,8 @@ public class GameFlowController {
     public static boolean isGameplayState(GameState state) {
         return state == GameState.PLAYING      || state == GameState.COMPETITIVE
             || state == GameState.PRACTICE_RANGE || state == GameState.PUTTING_GREEN
-            || state == GameState.DETERM_TEST  || state == GameState.SHOT_REPLAY;
+            || state == GameState.DETERM_TEST  || state == GameState.SHOT_REPLAY
+            || state == GameState.ROGUE_GAUNTLET;
     }
 
     public static boolean isOverlayState(GameState state) {

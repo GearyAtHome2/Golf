@@ -32,6 +32,8 @@ public class MinigameEngine {
     public float barWidthMult = 1.0f;
     public float displayedWidthMult = 1.0f;
     public boolean needleMovingRight = true;
+    /** Shrinks bars when spindicator dot is far from centre. 1.0 = no effect, 0.5 = half-width at extreme. */
+    private float attackAngleMult = 1.0f;
 
     public final Array<Zone> sweetSpots = new Array<>();
 
@@ -56,6 +58,7 @@ public class MinigameEngine {
         greenCenter = 0.5f;
         barWidthMult = 1.0f;
         displayedWidthMult = 1.0f;
+        attackAngleMult = 1.0f;
 
         sweetSpots.clear();
 
@@ -90,7 +93,7 @@ public class MinigameEngine {
 
     public MinigameResult calculateResult(float needlePos) {
         MinigameResult result = new MinigameResult();
-        float greenHalfW = (0.25f * barWidthMult) / 2f;
+        float greenHalfW = (0.25f * barWidthMult * attackAngleMult) / 2f;
 
         float trueCenter = (sweetSpots.size > 0) ? sweetSpots.peek().center : greenCenter;
 
@@ -181,8 +184,11 @@ public class MinigameEngine {
         res.accuracy = accuracy;
     }
 
-    public void updateZones(float delta, float sidePush, float spinX, float randomness) {
-        displayedWidthMult = MathUtils.lerp(displayedWidthMult, barWidthMult, delta * 6f);
+    public void updateZones(float delta, float sidePush, float spinX, float rawR, float randomness) {
+        // Steeper attack angle (higher rawR) shrinks the bars — oblique shots are inherently harder to time.
+        // rawR=0: no effect. rawR=0.92 (safe-zone edge): ~40% narrower. rawR=1.0: ~50% narrower.
+        attackAngleMult = 1f - 0.5f * (float) Math.pow(rawR, 1.5);
+        displayedWidthMult = MathUtils.lerp(displayedWidthMult, barWidthMult * attackAngleMult, delta * 6f);
         float greenHalfW = (0.25f * displayedWidthMult) / 2f;
 
         float targetGreen = MathUtils.clamp(0.5f + (sidePush * 0.4f), greenHalfW, 1.0f - greenHalfW);

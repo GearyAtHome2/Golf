@@ -14,8 +14,8 @@ import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.viewport.Viewport;
-import com.gearygolf.golf.Club;
 import com.gearygolf.golf.GameConfig;
+import com.gearygolf.golf.IClubStats;
 import com.gearygolf.golf.ball.MinigameResult;
 import com.gearygolf.golf.ball.ShotDifficulty;
 import com.gearygolf.golf.hud.MinigameUI;
@@ -52,7 +52,7 @@ public class MinigameController {
         this.notificationManager = notificationManager;
     }
 
-    public void start(Vector3 ballPos, Club club, ShotDifficulty diff, float powerMod, GameConfig.AnimSpeed animSetting, GameConfig.Difficulty gameDiff) {
+    public void start(Vector3 ballPos, IClubStats club, ShotDifficulty diff, float powerMod, GameConfig.AnimSpeed animSetting, GameConfig.Difficulty gameDiff) {
         this.activeDiff = diff;
         this.activePowerMod = powerMod;
         this.activeBallPos.set(ballPos);
@@ -63,7 +63,7 @@ public class MinigameController {
         this.step = 0;
         this.shotRandomness = MathUtils.random(-0.1f, 0.1f);
 
-        engine.reset(club.baseDifficulty);
+        engine.reset(club.getBaseDifficulty());
         activeAnims.clear();
 
         if (animSetting == GameConfig.AnimSpeed.NONE) {
@@ -101,7 +101,7 @@ public class MinigameController {
             Vector3 referenceDir = (shotController != null) ? shotController.getLockedCamDir() : camera.direction;
             Vector3 rightOfAim = new Vector3(referenceDir).crs(Vector3.Y).nor();
 
-            engine.updateZones(delta, normal.dot(rightOfAim), spinDot.x, shotRandomness);
+            engine.updateZones(delta, normal.dot(rightOfAim), spinDot.x, spinDot.len(), shotRandomness);
 
             if (step < 4 && timer >= stepDuration) advanceStep(animSetting, gameDiff);
 

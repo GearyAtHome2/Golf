@@ -30,6 +30,8 @@ import com.badlogic.gdx.utils.viewport.ExtendViewport;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.gearygolf.golf.Club;
 import com.gearygolf.golf.GameConfig;
+import com.gearygolf.golf.IClubStats;
+import com.gearygolf.golf.rogue.GauntletClub;
 import com.gearygolf.golf.Platform;
 import com.gearygolf.golf.ball.Ball;
 import com.gearygolf.golf.ball.MinigameResult;
@@ -74,6 +76,9 @@ public class HUD {
     private final com.gearygolf.golf.hud.renderer.ProfileRenderer  profileRenderer  = new com.gearygolf.golf.hud.renderer.ProfileRenderer();
     private final com.gearygolf.golf.hud.renderer.RankInfoRenderer rankInfoRenderer = new com.gearygolf.golf.hud.renderer.RankInfoRenderer();
     private final OverlayRenderer overlayRenderer = new OverlayRenderer();
+    /** Set by GolfGame when a gauntlet run is active; null during normal play. */
+    private GauntletClub activeGauntletClub = null;
+    public void setActiveGauntletClub(GauntletClub club) { this.activeGauntletClub = club; }
     private final NotificationManager notificationManager = new NotificationManager();
     private final ShotDistanceTracker distanceTracker = new ShotDistanceTracker();
     private final HoleTimerRenderer holeTimerRenderer = new HoleTimerRenderer();
@@ -175,7 +180,7 @@ public class HUD {
         float minGap = screenW * 0.016f;
         float edgePadding = screenW * 0.012f;
 
-        float targetLeaderboardWidth = screenW * 0.45f;
+        float targetLeaderboardWidth = screenW * 0.485f;
         float totalRequired = menuWidth + targetLeaderboardWidth + minGap + edgePadding;
 
         float squeeze = 1.0f;
@@ -417,7 +422,11 @@ public class HUD {
     }
 
     public void renderClubInfo(Club club) {
-        overlayRenderer.renderClubInfo(batch, shapeRenderer, font, viewport, club);
+        if (activeGauntletClub != null) {
+            overlayRenderer.renderGauntletDetail(batch, shapeRenderer, font, viewport, activeGauntletClub);
+        } else {
+            overlayRenderer.renderClubInfo(batch, shapeRenderer, font, viewport, club);
+        }
     }
 
     private void renderShotDistance(Ball ball, float baseScale) {
@@ -456,7 +465,7 @@ public class HUD {
         terrainToastRenderer.dismiss();
     }
 
-    public void logShotInitiated(Vector3 ballPos, Club club, ShotDifficulty diff, float powerMod) {
+    public void logShotInitiated(Vector3 ballPos, IClubStats club, ShotDifficulty diff, float powerMod) {
         minigameController.start(ballPos, club, diff, powerMod, config.animSpeed, config.difficulty);
     }
 
@@ -525,6 +534,78 @@ public class HUD {
         font.draw(batch, "LOADING MAP...", textX, textY);
         font.getData().setScale(1.0f);
         batch.end();
+    }
+
+    /** Renders the gauntlet run-over overlay (ball stationary outside hole after last par stroke). */
+    public void renderGauntletRunOver(int holesCompleted, int totalShots) {
+        float screenW = viewport.getWorldWidth();
+        float screenH = viewport.getWorldHeight();
+        viewport.apply();
+
+        String header = "RUN OVER";
+        String line1  = "Holes completed: " + holesCompleted;
+        String line2  = "Total strokes: " + totalShots;
+        String prompt = Platform.isAndroid() ? "TAP TO CONTINUE" : "PRESS ANY KEY TO CONTINUE";
+
+        // Fixed panel: 50% wide, 42% tall, centred
+        float panelW = screenW * 0.50f;
+        float panelH = screenH * 0.42f;
+        float panelX = (screenW - panelW) / 2f;
+        float panelY = (screenH - panelH) / 2f;
+        float pad    = panelH * 0.07f;
+
+        // Background
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        shapeRenderer.setProjectionMatrix(viewport.getCamera().combined);
+        shapeRenderer.begin(ShapeRenderer.ShapeType.Filled);
+        shapeRenderer.setColor(0f, 0f, 0f, 0.85f);
+        shapeRenderer.rect(panelX, panelY, panelW, panelH);
+        shapeRenderer.end();
+        shapeRenderer.begin(ShapeRenderer.ShapeType.Line);
+        shapeRenderer.setColor(Color.RED);
+        shapeRenderer.rect(panelX, panelY, panelW, panelH);
+        shapeRenderer.end();
+        Gdx.gl.glDisable(GL20.GL_BLEND);
+
+        batch.setProjectionMatrix(viewport.getCamera().combined);
+        batch.begin();
+
+        // Scale header so it occupies ~25% of panel height
+        float nativeLineH   = font.getData().lineHeight;
+        float headerScale   = (panelH * 0.25f) / nativeLineH;
+        float statScale     = headerScale * 0.55f;
+        float promptScale   = headerScale * 0.38f;
+
+        float curY = panelY + panelH - pad;
+
+        // Header
+        font.getData().setScale(headerScale);
+        layout.setText(font, header);
+        font.setColor(Color.RED);
+        font.draw(batch, header, panelX + (panelW - layout.width) / 2f, curY);
+        curY -= font.getLineHeight() * 1.3f;
+
+        // Stat lines
+        font.getData().setScale(statScale);
+        font.setColor(Color.WHITE);
+
+        layout.setText(font, line1);
+        font.draw(batch, line1, panelX + (panelW - layout.width) / 2f, curY);
+        curY -= font.getLineHeight() * 1.3f;
+
+        layout.setText(font, line2);
+        font.draw(batch, line2, panelX + (panelW - layout.width) / 2f, curY);
+        curY -= font.getLineHeight() * 1.8f;
+
+        // Prompt
+        font.getData().setScale(promptScale);
+        font.setColor(Color.LIGHT_GRAY);
+        layout.setText(font, prompt);
+        font.draw(batch, prompt, panelX + (panelW - layout.width) / 2f, curY);
+
+        batch.end();
+        font.getData().setScale(1.0f);
     }
 
     /**
@@ -840,15 +921,19 @@ public void renderInstructions(GameInputProcessor input) {
     }
 
     /**
-     * Auto-populate spindicator Y for the given club's natural attack angle.
-     * Relative spindicator: centre (Y=0) = natural attack angle for this club.
-     * The ±5° range from natural is handled in ShotController.
+     * Auto-populate spindicator Y when the club changes (old swing, NOVICE/INTERMEDIATE).
+     * Centre (Y=0) = zero attack angle. The dot is placed via inverse-quadratic so it
+     * represents the club's natural attack angle on the same curve used at shot time.
+     * Coefficient must match ShotController: attackAngle = tempSpin.y × −26.
      * X is left unchanged (player's sidespin choice).
      */
     public void autoPopulateSpinY(float naturalAttackAngleDeg) {
-        // Relative spindicator: centre = natural attack angle, so always reset to 0.
-        this.spinDot.y = 0f;
-        spinIndicator.getSpinDot().y = 0f;
+        // Invert: attackAngle = tempSpin.y × −39, tempSpin.y = sign(dot.y) × |dot.y|^2.8
+        // So: dot.y = sign(target) × |target|^(1/2.8)
+        float target = naturalAttackAngleDeg / -39.0f;
+        float y = Math.signum(target) * (float) Math.pow(Math.abs(target), 1.0f / 2.8f);
+        this.spinDot.y = MathUtils.clamp(y, -1f, 1f);
+        spinIndicator.getSpinDot().y = this.spinDot.y;
     }
 
     public SwingUIController getSwingUIController() {

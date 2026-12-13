@@ -62,4 +62,36 @@ public class ClubInfoManager {
     public static String getLoftInfo(Club club) {
         return "Loft: " + club.loft;
     }
+
+    public static String getSpinInfo(Club club) {
+        return String.format("%.2f", club.spinMult);
+    }
+
+    public static String getDifficultyInfo(Club club) {
+        return String.format("%.1f", club.baseDifficulty);
+    }
+
+    /** Numeric carry distance in yards (perfect shot, full power). Used for scaled estimates. */
+    public static int getBaseCarryYards(Club club) {
+        return switch (club) {
+            case DRIVER   -> 360;
+            case WOOD_3   -> 335;
+            case WOOD_5   -> 310;
+            case IRON_2   -> 300;
+            case HYBRID_3 -> 275;
+            case IRON_3   -> 275;
+            case IRON_4   -> 251;
+            case IRON_5   -> 229;
+            case IRON_6   -> 208;
+            case IRON_7   -> 188;
+            case IRON_8   -> 169;
+            case IRON_9   -> 151;
+            case PWEDGE   -> 135;
+            case GWEDGE   -> 120;
+            case SWEDGE   -> 106;
+            case LWEDGE   ->  93;
+            case PUTTER   ->  40;
+            default       ->   0;
+        };
+    }
 }

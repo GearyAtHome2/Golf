@@ -86,11 +86,12 @@ public class MenuManager {
 
     private boolean isSelectionLocked(CompetitiveSessions sessions, DailySubmissionCache dailyCache) {
         if (currentMenuState == MenuState.EIGHTEEN_HOLES) {
-            if (menuSelection == 1) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_18,     sessions.daily18,   dailyCache);
-            if (menuSelection == 2) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_9,      sessions.daily9,    dailyCache);
-            if (menuSelection == 3) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_1_PAR3, sessions.dailyPar3, dailyCache);
-            if (menuSelection == 4) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_1_PAR4, sessions.dailyPar4, dailyCache);
-            if (menuSelection == 5) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_1_PAR5, sessions.dailyPar5, dailyCache);
+            // 0=ROGUE GAUNTLET, 1=PLAY 18, 2=DAILY GAUNTLET (not locked yet), 3–7=daily modes, 8=BACK
+            if (menuSelection == 3) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_18,      sessions.daily18,   dailyCache);
+            if (menuSelection == 4) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_9,       sessions.daily9,    dailyCache);
+            if (menuSelection == 5) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_1_PAR3,  sessions.dailyPar3, dailyCache);
+            if (menuSelection == 6) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_1_PAR4,  sessions.dailyPar4, dailyCache);
+            if (menuSelection == 7) return DailyStatusResolver.isEffectivelySubmitted(CourseType.HOLES_1_PAR5,  sessions.dailyPar5, dailyCache);
         }
         return false;
     }
@@ -165,14 +166,17 @@ public class MenuManager {
     }
 
     private void handleEighteen(MenuHandler callback, CompetitiveSessions sessions) {
+        // 0=ROGUE GAUNTLET, 1=PLAY/CONTINUE 18, 2=DAILY GAUNTLET, 3–7=existing dailies, 8=BACK
         switch (menuSelection) {
-            case 0 -> callback.onSelectStandard18();
-            case 1 -> handleDailySelect(callback, sessions != null ? sessions.daily18   : null, CourseType.HOLES_18,     callback::onSelectDaily18);
-            case 2 -> handleDailySelect(callback, sessions != null ? sessions.daily9    : null, CourseType.HOLES_9,      callback::onSelectDaily9);
-            case 3 -> handleDailySelect(callback, sessions != null ? sessions.dailyPar3 : null, CourseType.HOLES_1_PAR3, callback::onSelectDailyPar3);
-            case 4 -> handleDailySelect(callback, sessions != null ? sessions.dailyPar4 : null, CourseType.HOLES_1_PAR4, callback::onSelectDailyPar4);
-            case 5 -> handleDailySelect(callback, sessions != null ? sessions.dailyPar5 : null, CourseType.HOLES_1_PAR5, callback::onSelectDailyPar5);
-            case 6 -> { currentMenuState = MenuState.MAIN; menuSelection = 1; }
+            case 0 -> callback.onSelectRogueGauntlet();
+            case 1 -> callback.onSelectStandard18();
+            case 2 -> callback.onSelectDailyGauntlet();
+            case 3 -> handleDailySelect(callback, sessions != null ? sessions.daily18   : null, CourseType.HOLES_18,     callback::onSelectDaily18);
+            case 4 -> handleDailySelect(callback, sessions != null ? sessions.daily9    : null, CourseType.HOLES_9,      callback::onSelectDaily9);
+            case 5 -> handleDailySelect(callback, sessions != null ? sessions.dailyPar3 : null, CourseType.HOLES_1_PAR3, callback::onSelectDailyPar3);
+            case 6 -> handleDailySelect(callback, sessions != null ? sessions.dailyPar4 : null, CourseType.HOLES_1_PAR4, callback::onSelectDailyPar4);
+            case 7 -> handleDailySelect(callback, sessions != null ? sessions.dailyPar5 : null, CourseType.HOLES_1_PAR5, callback::onSelectDailyPar5);
+            case 8 -> { currentMenuState = MenuState.MAIN; menuSelection = 1; }
         }
     }
 
@@ -219,7 +223,7 @@ public class MenuManager {
             case MAIN -> TutorialPrefs.isComplete() ? 6 : 7;
             case PLAY_OPTIONS -> 4;
             case MAP_SELECT -> MAP_SELECT_TOTAL;
-            case EIGHTEEN_HOLES -> 7;
+            case EIGHTEEN_HOLES -> 9;
             case PRACTICE -> TutorialPrefs.isComplete() ? 5 : 4;
             case DIFFICULTY_SELECT -> GameConfig.Difficulty.values().length + 1;
             case SETTINGS -> 4;
@@ -264,5 +268,9 @@ public class MenuManager {
         default void onShowProfile() {}
         /** Attempt to import a shot from the clipboard (from Practice submenu). */
         default void onImportShot() {}
+        /** Start or resume a free Rogue Gauntlet run. */
+        default void onSelectRogueGauntlet() {}
+        /** Start or resume today's Daily Gauntlet run. */
+        default void onSelectDailyGauntlet() {}
     }
 }

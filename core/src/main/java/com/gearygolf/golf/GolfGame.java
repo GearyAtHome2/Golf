@@ -57,6 +57,9 @@ import com.gearygolf.golf.terrain.TerrainGenVersion;
 import com.gearygolf.golf.flow.GameFlowController;
 import com.gearygolf.golf.flow.GameState;
 import com.gearygolf.golf.flow.LevelLifecycleManager;
+import com.gearygolf.golf.IClubStats;
+import com.gearygolf.golf.rogue.GauntletClub;
+import com.gearygolf.golf.rogue.GauntletManager;
 import com.gearygolf.golf.tutorial.TutorialBridge;
 import com.gearygolf.golf.tutorial.TutorialPrefs;
 import com.gearygolf.golf.render.RenderOrchestrator;
@@ -77,6 +80,12 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     private GhostManager ghostManager;
     private MenuManager menuManager;
     private HazardManager hazardManager;
+    private float maxHoldTime = 0f;
+    private final com.gearygolf.golf.gameManagers.CarryTestRunner carryTestRunner =
+        new com.gearygolf.golf.gameManagers.CarryTestRunner(new com.gearygolf.golf.gameManagers.CarryTestRunner.Host() {
+            @Override public void setClub(Club club) { currentClub = club; onClubChanged(); }
+            @Override public void requestShot() { shotController.setCarryTestShotPending(true); }
+        });
     private SessionManager sessionManager;
     private PerspectiveCamera camera;
     private Viewport gameViewport;
@@ -94,6 +103,7 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     private LevelData currentLevelData;
     private Club currentClub = Club.DRIVER;
     private boolean autoSwitchedToPutterThisHole = false;
+    private GauntletManager gauntletManager = null;
     private ParticleManager particleManager;
     private WindManager windManager;
     private com.gearygolf.golf.glamour.SoundManager soundManager;
@@ -349,8 +359,13 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
                     }
                     @Override public void onLevelReady(GameState targetState, LevelData levelData, Club defaultClub) {
                         currentLevelData = levelData;
-                        currentClub      = defaultClub;
                         autoSwitchedToPutterThisHole = false;
+                        if (gauntletManager != null) {
+                            gauntletManager.selectFirst();
+                            currentClub = gauntletManager.getActiveBase();
+                        } else {
+                            currentClub = defaultClub;
+                        }
                         if (gameFlow != null) gameFlow.resetForNewLevel();
                         setupInputProcessor();
                         changeState(targetState);
@@ -484,14 +499,23 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         }
 
         if (direction != 0) {
-            int index = MathUtils.clamp(currentClub.ordinal() + direction, 0, Club.values().length - 1);
-            currentClub = Club.values()[index];
+            if (isGauntletActive()) {
+                gauntletManager.cycleClub(direction);
+                currentClub = gauntletManager.getActiveBase();
+            } else {
+                int index = MathUtils.clamp(currentClub.ordinal() + direction, 0, Club.values().length - 1);
+                currentClub = Club.values()[index];
+            }
         }
 
-        if (inputProcessor.isActionJustPressed(GameInputProcessor.Action.CLUB_FIRST))
-            currentClub = Club.values()[0];
-        if (inputProcessor.isActionJustPressed(GameInputProcessor.Action.CLUB_LAST))
-            currentClub = Club.values()[Club.values().length - 1];
+        if (inputProcessor.isActionJustPressed(GameInputProcessor.Action.CLUB_FIRST)) {
+            if (isGauntletActive()) { gauntletManager.selectFirst(); currentClub = gauntletManager.getActiveBase(); }
+            else currentClub = Club.values()[0];
+        }
+        if (inputProcessor.isActionJustPressed(GameInputProcessor.Action.CLUB_LAST)) {
+            if (isGauntletActive()) { gauntletManager.selectLast(); currentClub = gauntletManager.getActiveBase(); }
+            else currentClub = Club.values()[Club.values().length - 1];
+        }
     }
 
     /**
@@ -558,6 +582,14 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
             }
         }
 
+        // Gauntlet: record hole completion and pre-set next archetype so handleNewLevelInput picks it up.
+        if (isGauntletActive()) {
+            int holePar = currentLevelData != null ? currentLevelData.getPar() : 3;
+            gauntletManager.completeHole(holePar, hud.getShotCount());
+            levelLifecycle.setSelectedArchetype(gauntletManager.getNextArchetype());
+            levelLifecycle.setNextForcedPar(gauntletManager.getNextForcedPar());
+        }
+
         // For L3: if victory fires while hint steps are still showing, advance past them
         // so we land on STEP_L3_6_CONGRATS directly.
         tutorialBridge.onVictory();
@@ -567,6 +599,15 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     public void render() {
         float delta = Gdx.graphics.getDeltaTime();
         inputProcessor.update(delta);
+
+        // Run-over state: intercept input before GameFlowController sees it.
+        if (gameFlow.getCurrentState() == GameState.ROGUE_RUN_OVER) {
+            boolean advance = inputProcessor.isActionJustPressed(GameInputProcessor.Action.NEW_LEVEL)
+                    || inputProcessor.isActionJustPressed(GameInputProcessor.Action.MAIN_MENU)
+                    || (Platform.isAndroid() && Gdx.input.justTouched());
+            if (advance) { exitToMainMenu(); return; }
+        }
+
         gameFlow.handleInput(ball, levelManager.getTerrain(), cameraController, inputProcessor, currentLevelData, currentClub);
         Club prevClub = currentClub;
         updateClubSelection();
@@ -599,6 +640,12 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
             updateLogic(delta);
             renderOrchestrator.renderScene(ball, cameraController, currentLevelData);
             renderOrchestrator.renderUI(ball, cameraController, currentLevelData, currentClub, inputProcessor, determResultText, determPhase);
+            if (cs == GameState.ROGUE_RUN_OVER && gauntletManager != null) {
+                hud.renderGauntletRunOver(
+                    gauntletManager.getHolesCompleted(),
+                    gauntletManager.getTotalCompletedShots() + hud.getShotCount()
+                );
+            }
         }
         if (inputProcessor instanceof MobileInputProcessor) ((MobileInputProcessor) inputProcessor).resetDrags();
     }
@@ -795,8 +842,10 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
             com.gearygolf.golf.terrain.Terrain.TerrainType restType =
                     terrain.getTerrainTypeAt(ball.getPosition().x, ball.getPosition().z);
             hud.triggerTerrainToast(restType, ball.getPosition(), camera);
-            if (restType == com.gearygolf.golf.terrain.Terrain.TerrainType.GREEN && !autoSwitchedToPutterThisHole) {
+            if (restType == com.gearygolf.golf.terrain.Terrain.TerrainType.GREEN && !autoSwitchedToPutterThisHole
+                    && levelLifecycle.getGameplayState() != GameState.PRACTICE_RANGE) {
                 currentClub = Club.PUTTER;
+                if (isGauntletActive()) gauntletManager.selectPutter();
                 autoSwitchedToPutterThisHole = true;
                 onClubChanged();
             }
@@ -806,6 +855,17 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         } else if (toastState != Ball.State.STATIONARY && prevBallStateToast == Ball.State.STATIONARY) {
             hud.dismissTerrainToast();
         }
+
+        // Gauntlet fail check: ball just came to rest, par strokes used, ball not in hole.
+        if (isGauntletActive() && !victory
+                && toastState == Ball.State.STATIONARY
+                && prevBallStateToast != Ball.State.STATIONARY
+                && hud.getShotCount() > 0
+                && currentLevelData != null
+                && hud.getShotCount() >= currentLevelData.getPar()) {
+            triggerGauntletRunOver();
+        }
+
         prevBallStateToast = toastState;
 
         // Multiplayer: remote ball physics, audio, shot polling, live scoreboard, scoreboard polling.
@@ -820,13 +880,30 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     private void updateShotLogic(float delta, Terrain terrain) {
         if (hud.wasMinigameCanceled()) shotController.reset();
 
+        // Carry test: long-press MAX for 2s in PRACTICE_RANGE to fire all clubs sequentially.
+        if (levelLifecycle.getGameplayState() == GameState.PRACTICE_RANGE) {
+            if (inputProcessor.isActionPressed(com.gearygolf.golf.input.GameInputProcessor.Action.MAX_POWER_SHOT)) {
+                maxHoldTime += delta;
+                if (maxHoldTime >= 2.0f && !carryTestRunner.isRunning()) {
+                    maxHoldTime = 0f;
+                    shotController.reset(); // cancel any in-progress charge/minigame
+                    carryTestRunner.start(ball);
+                }
+            } else {
+                maxHoldTime = 0f;
+            }
+            carryTestRunner.update(delta, ball);
+        }
+
         PhysicsProfiler.startSection("ShotControllerCharge");
         shotController.setSwingModeNew(config.swingModeNew);
         shotController.setGuidelineAvailable(config.difficulty.hasShotProjection());
         shotController.setPerfectShotEnabled(levelLifecycle.getGameplayState() == GameState.PRACTICE_RANGE);
-        if (shotController.update(delta, ball, camera.direction, currentClub, hud, swingUI, terrain, inputProcessor)) {
+        hud.setActiveGauntletClub(isGauntletActive() ? gauntletManager.getActive() : null);
+        if (shotController.update(delta, ball, camera.direction, effectiveClub(), hud, swingUI, terrain, inputProcessor)) {
             ball.snapshotShotStart(); // trailer mode: capture initial state for replay
             levelLifecycle.captureLastShot(ball, currentLevelData);
+            // no shot recording needed here — gauntlet uses hud.getShotCount() at hole completion
             if (GameState.PRACTICE_RANGE != levelLifecycle.getGameplayState()) {
                 hud.resetSpin();
                 onClubChanged(); // re-populate spindicator Y for the current club
@@ -978,7 +1055,22 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         }
     }
 
+    private boolean isGauntletActive() {
+        return gauntletManager != null && gameFlow.getCurrentState() == GameState.ROGUE_GAUNTLET;
+    }
+
+    private void triggerGauntletRunOver() {
+        gameFlow.enterGauntletRunOver();
+    }
+
+    /** Returns the club stats to use for shot physics — gauntlet card if active, base enum otherwise. */
+    private IClubStats effectiveClub() {
+        return isGauntletActive() ? gauntletManager.getActive() : currentClub;
+    }
+
     private void exitToMainMenu() {
+        gauntletManager = null;
+        hud.setActiveGauntletClub(null);
         gameFlow.exitToMainMenu();
     }
 
@@ -1172,6 +1264,20 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     @Override
     public void onResubmitDaily(CourseType type) {
         submissionCoordinator.resubmitDaily(type);
+    }
+
+    @Override
+    public void onSelectRogueGauntlet() {
+        gauntletManager = GauntletManager.createNew();
+        currentClub = gauntletManager.getActiveBase();
+        levelLifecycle.setSelectedArchetype(gauntletManager.getNextArchetype());
+        levelLifecycle.setNextForcedPar(gauntletManager.getNextForcedPar());
+        levelLifecycle.startLoadingLevel(GameState.ROGUE_GAUNTLET, -1);
+    }
+
+    @Override
+    public void onSelectDailyGauntlet() {
+        // TODO: Daily Gauntlet — start or resume today's daily run
     }
 
     private boolean isGameplayState(GameState state) { return GameFlowController.isGameplayState(state); }
