@@ -8,8 +8,10 @@ import com.gearygolf.golf.terrain.level.ArchetypeSpec;
 import com.gearygolf.golf.terrain.level.LevelData;
 import com.gearygolf.golf.terrain.objects.Tree;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 /**
  * Places trees on a generated map using the strategy specified by
@@ -97,9 +99,11 @@ final class TreePlacer {
         float cliffDelta = Math.abs(data.getTeeHeight() - data.getGreenHeight());
         int treeCount = (int) (SIZE_Z * data.getTreeDensity() * 2.5f);
         float mapBaseRotation = rng.nextFloat() * 360f;
+        Set<Long> occupied = new HashSet<>();
 
         for (int i = 0; i < treeCount; i++) {
             int tx = rng.nextInt(SIZE_X - 1), tz = rng.nextInt(SIZE_Z - 1);
+            if (!occupied.add(CypressBayouGenerator.packCell(tx, tz))) continue;
             float worldY = heights[tx][tz];
 
             if (tz <= teeZ + spec.teeTreeBufferZ && Math.abs(tx - teeX) < spec.teeTreeBufferX) continue;

@@ -99,8 +99,9 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     private com.gearygolf.golf.glamour.SoundManager soundManager;
     private float foliageRustleCooldown = 0f;
     private float twigSnapCooldown      = 0f;
-    private boolean wasChargingShot   = false; // tracks swing-view camera transition
-    private boolean wasImpactCaptured = false; // guards one-shot divot particle spawn
+    private boolean wasChargingShot      = false;
+    private boolean wasImpactCaptured    = false;
+    private int     cinematicEntryPointer  = -1; // pointer that tapped toggle; blocked until released
     private Ball.State prevBallState      = Ball.State.STATIONARY;
     private Ball.State prevBallStateToast = Ball.State.STATIONARY;
     private TutorialBridge tutorialBridge;
@@ -599,6 +600,7 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
             updateLogic(delta);
             renderOrchestrator.renderScene(ball, cameraController, currentLevelData);
             renderOrchestrator.renderUI(ball, cameraController, currentLevelData, currentClub, inputProcessor, determResultText, determPhase);
+            updateCinematicMode(delta);
         }
         if (inputProcessor instanceof MobileInputProcessor) ((MobileInputProcessor) inputProcessor).resetDrags();
     }
@@ -1225,6 +1227,60 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
         renderOrchestrator.dispose();
         mpCoordinator.dispose();
         if (soundManager != null) soundManager.dispose();
+    }
+
+    // ── Developer cinematic mode (Android only) ───────────────────────────────
+
+    private void updateCinematicMode(float delta) {
+        if (!Platform.isAndroid() || ball == null) return;
+
+        // Always render the small toggle button so the user can enter/exit cinematic mode
+        hud.renderCinematicToggleButton(config.cinematicMode);
+        if (hud.isCinematicToggleTapped()) {
+            config.cinematicMode = !config.cinematicMode;
+            if (cameraController != null) cameraController.setDetached(config.cinematicMode);
+            if (config.cinematicMode) cinematicEntryPointer = 0; // block until finger lifts
+            Gdx.app.log("CINE", "Toggled -> " + config.cinematicMode);
+            return;
+        }
+
+        if (!config.cinematicMode) return;
+
+        boolean inFlight = ball.getState() != Ball.State.STATIONARY;
+
+        // Render overlay (hides itself during flight)
+        hud.renderCinematicOverlay(inFlight);
+
+        if (inFlight) return; // no input processing while ball is moving
+
+        // Tap actions
+        com.gearygolf.golf.hud.renderer.CinematicOverlayRenderer.Button tapped =
+                hud.getJustTappedCinematicButton();
+        if (tapped == com.gearygolf.golf.hud.renderer.CinematicOverlayRenderer.Button.REPLAY
+                && ball != null) {
+            ball.replayShot();
+            hud.resetShots();
+        }
+
+        if (cameraController == null) return;
+        // Block the pointer that triggered the toggle until it physically releases
+        if (cinematicEntryPointer >= 0) {
+            if (Gdx.input.isTouched(cinematicEntryPointer)) return;
+            else cinematicEntryPointer = -1;
+        }
+        com.gearygolf.golf.hud.renderer.CinematicOverlayRenderer.Button held =
+                hud.getHeldCinematicButton();
+        if (held == null) return;
+        Gdx.app.log("CINE_BTN", "held=" + held);
+        switch (held) {
+            case PAN_FORWARD  -> cameraController.panFocalPoint( 1f,  0f, delta);
+            case PAN_BACK     -> cameraController.panFocalPoint(-1f,  0f, delta);
+            case PAN_LEFT     -> cameraController.panFocalPoint( 0f, -1f, delta);
+            case PAN_RIGHT    -> cameraController.panFocalPoint( 0f,  1f, delta);
+            case HEIGHT_UP    -> cameraController.panFocalPointVertical( 1f, delta);
+            case HEIGHT_DOWN  -> cameraController.panFocalPointVertical(-1f, delta);
+            default -> {}
+        }
     }
 
 }

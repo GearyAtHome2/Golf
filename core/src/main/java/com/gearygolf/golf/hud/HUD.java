@@ -6,6 +6,7 @@ import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.BitmapFont;
+import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
 import com.badlogic.gdx.math.MathUtils;
@@ -95,6 +96,7 @@ public class HUD {
     private final SpinIndicator spinIndicator;
     private final PreShotDebugActor preShotDebugActor;
     private final MobileHUDController mobileHUD;
+    private final CinematicOverlayRenderer cinematicOverlay = new CinematicOverlayRenderer();
 
     private GameSession activeSession;
     private final com.badlogic.gdx.graphics.g2d.GlyphLayout layout = new com.badlogic.gdx.graphics.g2d.GlyphLayout();
@@ -841,14 +843,17 @@ public void renderInstructions(GameInputProcessor input) {
 
     /**
      * Auto-populate spindicator Y for the given club's natural attack angle.
-     * Relative spindicator: centre (Y=0) = natural attack angle for this club.
-     * The ±5° range from natural is handled in ShotController.
+     * Maps naturalAttackAngleDeg to the spindicator's ±1 Y range via the same
+     * coefficient used in executeShot: attackAngle = tempSpin.y × −20.
      * X is left unchanged (player's sidespin choice).
      */
     public void autoPopulateSpinY(float naturalAttackAngleDeg) {
-        // Relative spindicator: centre = natural attack angle, so always reset to 0.
-        this.spinDot.y = 0f;
-        spinIndicator.getSpinDot().y = 0f;
+        // Invert: attackAngle = tempSpin.y × −39, tempSpin.y = sign(dot.y) × |dot.y|^2.8
+        // So: dot.y = sign(target) × |target|^(1/2.8)
+        float target = naturalAttackAngleDeg / -39.0f;
+        float y = Math.signum(target) * (float) Math.pow(Math.abs(target), 1.0f / 2.8f);
+        this.spinDot.y = MathUtils.clamp(y, -1f, 1f);
+        spinIndicator.getSpinDot().y = this.spinDot.y;
     }
 
     public SwingUIController getSwingUIController() {
@@ -1164,5 +1169,85 @@ public void renderInstructions(GameInputProcessor input) {
         if (startMenuStage != null) startMenuStage.dispose();
         if (pauseMenuStage != null) pauseMenuStage.dispose();
         if (skin != null) skin.dispose();
+    }
+
+    // ── Developer cinematic overlay ───────────────────────────────────────────
+
+    /** Renders the developer cinematic overlay. Hidden during ball flight. */
+    public void renderCinematicOverlay(boolean ballInFlight) {
+        viewport.apply();
+        cinematicOverlay.render(batch, shapeRenderer, font, viewport, ballInFlight);
+    }
+
+
+    /** Button currently held by the player (for continuous pan). Null if none. */
+    public CinematicOverlayRenderer.Button getHeldCinematicButton() {
+        return cinematicOverlay.getHeldButton(viewport);
+    }
+
+    /** Button just tapped this frame (REPLAY). Null if none. */
+    public CinematicOverlayRenderer.Button getJustTappedCinematicButton() {
+        return cinematicOverlay.getJustTappedButton(viewport);
+    }
+
+    // ── Cinematic mode toggle button ──────────────────────────────────────────
+    // Small developer-only button — top-right corner, always visible during
+    // gameplay on Android so the user can enter/exit cinematic mode with a tap.
+
+    private final com.badlogic.gdx.math.Rectangle cinematicToggleRect =
+            new com.badlogic.gdx.math.Rectangle();
+
+    /**
+     * Draws the small cinematic toggle button.
+     * @param isOn current state — affects colour/label so you can tell at a glance.
+     */
+    public void renderCinematicToggleButton(boolean isOn) {
+        viewport.apply();
+        float worldW = viewport.getWorldWidth();
+        float worldH = viewport.getWorldHeight();
+        float size = worldH * 0.045f;
+        // Position in the gap between the game info text (line2 at ~0.91) and the PAUSE button
+        // (top at worldH*0.69, from padTop=0.31). Place it in the lower portion of that gap.
+        float x = 5f;
+        float y = worldH * 0.73f + size * 1.5f;
+        cinematicToggleRect.set(x, y, size, size);
+
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        shapeRenderer.setProjectionMatrix(viewport.getCamera().combined);
+        shapeRenderer.begin(ShapeRenderer.ShapeType.Filled);
+        shapeRenderer.setColor(isOn ? new Color(0.9f, 0.6f, 0f, 0.85f)
+                                    : new Color(0.1f, 0.1f, 0.1f, 0.55f));
+        shapeRenderer.rect(x, y, size, size);
+        shapeRenderer.end();
+        shapeRenderer.begin(ShapeRenderer.ShapeType.Line);
+        shapeRenderer.setColor(isOn ? new Color(1f, 0.9f, 0.3f, 0.9f)
+                                    : new Color(0.6f, 0.6f, 0.6f, 0.5f));
+        shapeRenderer.rect(x, y, size, size);
+        shapeRenderer.end();
+        Gdx.gl.glDisable(GL20.GL_BLEND);
+
+        batch.setProjectionMatrix(viewport.getCamera().combined);
+        batch.begin();
+        font.getData().setScale(size * 0.016f);
+        font.setColor(isOn ? Color.WHITE : new Color(0.7f, 0.7f, 0.7f, 0.6f));
+        String label = isOn ? "ON" : "C";
+        GlyphLayout gl = new GlyphLayout(font, label);
+        font.draw(batch, label,
+                x + (size - gl.width)  / 2f,
+                y + (size + gl.height) / 2f);
+        batch.end();
+        font.getData().setScale(1f);
+    }
+
+    /**
+     * Returns true if the cinematic toggle button was just tapped this frame.
+     * Call after {@link #renderCinematicToggleButton} so the rect is current.
+     */
+    public boolean isCinematicToggleTapped() {
+        if (!Gdx.input.justTouched()) return false;
+        Vector2 touch = new Vector2(Gdx.input.getX(), Gdx.input.getY());
+        viewport.unproject(touch);
+        return cinematicToggleRect.contains(touch.x, touch.y);
     }
 }

@@ -85,6 +85,7 @@ public class GameFlowController {
     private boolean standard18UploadDone        = false;
     private boolean standard18UploadInProgress  = false;
 
+
     // Scratch vectors — moved here from GolfGame
     private final Vector3 tempV3     = new Vector3();
     private final Vector2 stageTouch = new Vector2();
@@ -320,7 +321,7 @@ public class GameFlowController {
         if (inputProcessor.isActionJustPressed(GameInputProcessor.Action.REPLAY_SHOT) && config.cinematicMode) {
             if (ball != null) ball.replayShot();
         }
-        if (config.cinematicMode && cam != null && cam.isDetached()) {
+        if (config.cinematicMode && cam != null && cam.isDetached() && !Platform.isAndroid()) {
             float fwd   = inputProcessor.isActionPressed(GameInputProcessor.Action.CLUB_UP)          ?  1f : 0f;
             float back  = inputProcessor.isActionPressed(GameInputProcessor.Action.CLUB_DOWN)         ?  1f : 0f;
             float right = inputProcessor.isActionPressed(GameInputProcessor.Action.TRAILER_PAN_RIGHT) ?  1f : 0f;

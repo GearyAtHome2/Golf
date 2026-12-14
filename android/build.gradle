@@ -50,8 +50,8 @@ android {
         applicationId "com.gearygolf.golf"
         minSdk 24
         targetSdk 36
-        versionCode 35
-        versionName "35 - green visual update, map tweaks"
+        versionCode 41
+        versionName "41 - android cinematic mode improvements"
 
         // Read secrets from android/key.properties (gitignored — never commit that file).
         def keyProps = new Properties()

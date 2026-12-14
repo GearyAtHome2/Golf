@@ -312,6 +312,61 @@ public class ClassicGenerator implements ITerrainGenerator {
         if (spec.useMogulNoise) {
             PerfLog.log("generateHeightMap cell loop [" + SIZE_X + "x" + SIZE_Z + "=" + (SIZE_X * SIZE_Z) + " cells, mogul getDistToPath r=18 per cell]", tCellLoop);
         }
+        ensureGreenAboveWater(heights, greenBuf, gCX, gCZ);
+    }
+
+    /**
+     * Post-generation check: if any part of the green sits below the water level,
+     * flatten the undulations (blending toward the mean green height) and raise the
+     * entire green area until it clears the water surface.
+     *
+     * Large undulation scales can cause wave troughs to constructively interfere and
+     * dip below water on maps like Whistling Isles (waterLevel=0) or Crater Fields.
+     */
+    private void ensureGreenAboveWater(float[][] heights, boolean[][] greenBuf, int gCX, int gCZ) {
+        int SIZE_X = heights.length, SIZE_Z = heights[0].length;
+        float waterThreshold = data.getWaterLevel() + 0.05f;
+
+        float minGreenH = Float.MAX_VALUE;
+        float sumGreenH = 0f;
+        int greenCount = 0;
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                if (greenBuf[x][z]) {
+                    float h = heights[x][z];
+                    if (h < minGreenH) minGreenH = h;
+                    sumGreenH += h;
+                    greenCount++;
+                }
+            }
+        }
+        if (greenCount == 0 || minGreenH >= waterThreshold) return;
+
+        float meanGreenH = sumGreenH / greenCount;
+        float deficit = waterThreshold - minGreenH;
+
+        // Flatten aggressiveness scales with deficit: gentle flattening for small issues,
+        // stronger for large deficits (caps at ~65% reduction in peak-to-trough variation).
+        float flattenT = MathUtils.clamp(deficit * 0.4f, 0f, 0.65f);
+
+        Gdx.app.log("GENERATOR", String.format(
+            "Green below water (min=%.2f threshold=%.2f deficit=%.2f flattenT=%.2f) — correcting",
+            minGreenH, waterThreshold, deficit, flattenT));
+
+        for (int x = 0; x < SIZE_X; x++) {
+            for (int z = 0; z < SIZE_Z; z++) {
+                float distGreen = Vector3.dst(x, z, 0, gCX, gCZ, 0);
+                float outerMask = (float) Math.pow(1.0f - MathUtils.clamp(distGreen / 94.0f, 0f, 1f), 4.0f);
+                if (outerMask < 0.001f) continue;
+                // Full correction strength inside the green boundary, fading with the
+                // standard undulation mask outside — prevents a hard seam at the green edge.
+                float correctionMask = greenBuf[x][z] ? 1.0f : outerMask;
+                // Flatten: blend undulating surface toward the mean green height
+                heights[x][z] = MathUtils.lerp(heights[x][z], meanGreenH, flattenT * correctionMask);
+                // Lift: raise above water level
+                heights[x][z] += deficit * correctionMask;
+            }
+        }
     }
 
     /**

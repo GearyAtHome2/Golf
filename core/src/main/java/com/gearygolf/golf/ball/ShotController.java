@@ -470,7 +470,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // Old swing mode leaves it at 0 and derives attack from the spin dial instead.
         float attackAngle = result.attackAngleDeg != 0f
                 ? result.attackAngleDeg          // new swing: e.g. -5° for descending
-                : tempSpin.y * -13.0f;           // old swing: reduced from -20 to lower absolute spin at landing; LIFT_COEFF raised to 11 to compensate (same Magnus force, ~35% less spin)
+                : tempSpin.y * -39.0f;           // old swing: dial → degrees; quadratic maps rawR=0.92 (edge of safe zone) to ~30°, max 39° at absolute extreme
         // Map back to [0,1] scale used by efficiency curves (positive = descending).
         float attackQuadY = -attackAngle / 20.0f;
         float sForce = (float) Math.sin(Math.abs(club.loft - attackAngle) * MathUtils.degreesToRadians);
@@ -593,10 +593,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // Split multipliers: natural attack uses 1:1 (physically correct); spindicator offset
         // uses 2.0 to amplify the player's deliberate input (stingers launch lower, high shots higher).
         // This lets natural attack angles be tuned for realistic neutral launches independently.
-        float spindicatorOffset = tempSpin.y * -5.0f;
-        float adjustedLoft = MathUtils.clamp(club.loft
-                + (club.naturalAttackAngleDeg * deloftAbility)
-                + (spindicatorOffset * 2.0f * deloftAbility), 0.1f, 85f);
+        float adjustedLoft = MathUtils.clamp(club.loft + (tempSpin.y * -36.0f * deloftAbility), 0.1f, 85f);
 
         float angleRad = adjustedLoft * MathUtils.degreesToRadians;
         out.y = MathUtils.sin(angleRad);

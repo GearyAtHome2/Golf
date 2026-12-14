@@ -468,12 +468,14 @@ public class LeaderboardUI extends Table {
     // -------------------------------------------------------------------------
 
     private void updateTableStandard(Array<HighscoreService.HighscoreEntry> entries, float uiScale, float totalWidth, float textScale) {
-        float rkW     = totalWidth * 0.20f;
-        float playerW = totalWidth * 0.39f;
-        float scoreW  = totalWidth * 0.23f;
-        float timeW   = totalWidth * 0.18f;
+        // 3 vertical dividers: 1px wide + 4px left + 8px right = 13px each → 39px total overhead
+        float colTotal = totalWidth - 39f;
+        float rkW     = colTotal * 0.20f;
+        float playerW = colTotal * 0.40f;
+        float scoreW  = colTotal * 0.22f;
+        float timeW   = colTotal * 0.18f;
 
-        Table hdr = buildRowTable(rkW, playerW, scoreW, timeW,
+        Table hdr = buildRowTable(rkW, playerW, scoreW, timeW, uiScale,
             makeLabel("RANK",   textScale, Color.LIGHT_GRAY),
             makeLabel("PLAYER", textScale, Color.LIGHT_GRAY),
             makeLabel("SCORE",  textScale, Color.LIGHT_GRAY),
@@ -496,60 +498,64 @@ public class LeaderboardUI extends Table {
         int rank = 1;
         for (HighscoreService.HighscoreEntry entry : entries) {
             final HighscoreService.HighscoreEntry e = entry;
-            boolean clickable = entry.hasScorecard();
             Color rc = rankColor(rank);
 
             Label nL = makeLabel(entry.name, textScale, rc);
             nL.setEllipsis("...");
 
-            Table row = buildRowTable(rkW, playerW, scoreW, timeW,
+            Table row = buildRowTable(rkW, playerW, scoreW, timeW, uiScale,
                 makeLabel(rank + ".",                       textScale, rc),
                 nL,
                 makeLabel(String.valueOf(entry.score),     textScale, rc),
                 makeLabel(formatSubmittedTime(entry.date), textScale, rc));
 
-            if (clickable) {
-                final Drawable hBg = hoverBg;
-                row.addListener(new ClickListener() {
-                    @Override public void clicked(InputEvent event, float x, float y) { showScorecard(e); }
-                });
-                row.addListener(new InputListener() {
-                    @Override public void enter(InputEvent event, float x, float y, int pointer, Actor from) {
-                        if (hBg != null) row.setBackground(hBg);
-                    }
-                    @Override public void exit(InputEvent event, float x, float y, int pointer, Actor to) {
-                        row.setBackground((Drawable) null);
-                    }
-                });
-            }
+            final Drawable hBg = hoverBg;
+            row.addListener(new ClickListener() {
+                @Override public void clicked(InputEvent event, float x, float y) {
+                    if (e.hasScorecard()) showScorecard(e);
+                }
+            });
+            row.addListener(new InputListener() {
+                @Override public void enter(InputEvent event, float x, float y, int pointer, Actor from) {
+                    if (hBg != null) row.setBackground(hBg);
+                }
+                @Override public void exit(InputEvent event, float x, float y, int pointer, Actor to) {
+                    row.setBackground((Drawable) null);
+                }
+            });
 
             scoreTable.add(row).expandX().fillX().padBottom(4 * uiScale).row();
             rank++;
         }
     }
 
-    private Table buildRowTable(float rkW, float playerW, float scoreW, float timeW,
+    private Table buildRowTable(float rkW, float playerW, float scoreW, float timeW, float uiScale,
                                 Label rankLbl, Label nameLbl, Label scoreLbl, Label timeLbl) {
         Table row = new Table();
         row.add(rankLbl).width(rkW).left();
+        addVDivider(row, uiScale);
         row.add(nameLbl).width(playerW).left();
+        addVDivider(row, uiScale);
         row.add(scoreLbl).width(scoreW).center();
+        addVDivider(row, uiScale);
         row.add(timeLbl).width(timeW).right();
         return row;
     }
 
     private void updateTableOneHole(Array<HighscoreService.HighscoreEntry> entries, float uiScale, float totalWidth, float textScale) {
-        float rkW        = totalWidth * 0.10f;
-        float playerW    = totalWidth * 0.23f;
-        float diffW      = totalWidth * 0.10f;
-        float strokesW   = totalWidth * 0.17f;
-        float timeW      = totalWidth * 0.20f;
-        float submittedW = totalWidth * 0.20f;
+        // 5 vertical dividers: 1px wide + 4px left + 8px right = 13px each → 65px total overhead
+        float colTotal   = totalWidth - 65f;
+        float rkW        = colTotal * 0.10f;
+        float playerW    = colTotal * 0.26f;
+        float diffW      = colTotal * 0.09f;
+        float strokesW   = colTotal * 0.16f;
+        float timeW      = colTotal * 0.19f;
+        float submittedW = colTotal * 0.20f;
 
         boolean isAndroid = Platform.isAndroid();
         float scale       = textScale * 0.90f * (isAndroid ? 0.8f : 1.0f);
 
-        Table hdr = buildRowTable6(rkW, playerW, diffW, strokesW, timeW, submittedW,
+        Table hdr = buildRowTable6(rkW, playerW, diffW, strokesW, timeW, submittedW, uiScale,
             makeLabel("RANK",      scale, Color.LIGHT_GRAY),
             makeLabel("PLAYER",    scale, Color.LIGHT_GRAY),
             makeLabel("DIFF",      scale, Color.LIGHT_GRAY),
@@ -566,13 +572,14 @@ public class LeaderboardUI extends Table {
 
         int rank = 1;
         for (HighscoreService.HighscoreEntry entry : entries) {
+            final HighscoreService.HighscoreEntry e = entry;
             Color rc = rankColor(rank);
             Label nL = makeLabel(entry.name, scale, rc);
             nL.setEllipsis("...");
             String diffLetter = (entry.difficulty != null && !entry.difficulty.isEmpty())
                     ? String.valueOf(entry.difficulty.charAt(0)) : "?";
 
-            Table row = buildRowTable6(rkW, playerW, diffW, strokesW, timeW, submittedW,
+            Table row = buildRowTable6(rkW, playerW, diffW, strokesW, timeW, submittedW, uiScale,
                 makeLabel(rank + ".",                            scale, rc),
                 nL,
                 makeLabel(diffLetter,                            scale, rc),
@@ -586,13 +593,19 @@ public class LeaderboardUI extends Table {
     }
 
     private Table buildRowTable6(float rkW, float playerW, float diffW, float strokesW, float timeW, float submittedW,
+                                 float uiScale,
                                  Label rankLbl, Label nameLbl, Label diffLbl, Label strokesLbl, Label timeLbl, Label submittedLbl) {
         Table row = new Table();
         row.add(rankLbl).width(rkW).left();
+        addVDivider(row, uiScale);
         row.add(nameLbl).width(playerW).left();
+        addVDivider(row, uiScale);
         row.add(diffLbl).width(diffW).center();
+        addVDivider(row, uiScale);
         row.add(strokesLbl).width(strokesW).center();
+        addVDivider(row, uiScale);
         row.add(timeLbl).width(timeW).center();
+        addVDivider(row, uiScale);
         row.add(submittedLbl).width(submittedW).right();
         return row;
     }
@@ -606,6 +619,7 @@ public class LeaderboardUI extends Table {
         if (currentPopup != null) currentPopup.dismiss(boundStage);
         currentPopup = new ScorecardPopup(boundStage, skin, entry);
     }
+
 
     // -------------------------------------------------------------------------
     // Helpers
@@ -634,6 +648,15 @@ public class LeaderboardUI extends Table {
         if (count == null) return "(...)";
         if (count >= 10)   return "(10+)";
         return "(" + count + ")";
+    }
+
+    private void addVDivider(Table row, float uiScale) {
+        if (skin.has("white", com.badlogic.gdx.scenes.scene2d.utils.Drawable.class)) {
+            row.add(new com.badlogic.gdx.scenes.scene2d.ui.Image(skin.newDrawable("white", Color.DARK_GRAY)))
+               .width(1f).height(18f * uiScale).padLeft(4).padRight(8);
+        } else {
+            row.add().width(13f);
+        }
     }
 
     private void addDivider(int colspan, float uiScale) {

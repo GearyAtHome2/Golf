@@ -110,6 +110,12 @@ public class CameraController {
         currentLookAt.z += (fwdZ * forward + fwdX * right) * speed * delta;
     }
 
+    /** Move the detached focal point up (+) or down (-) in world-Y. */
+    public void panFocalPointVertical(float up, float delta) {
+        if (!detached) return;
+        currentLookAt.y += up * distance * 1.8f * delta;
+    }
+
 
     public void setSwingViewActive(boolean active) {
         this.swingViewActive = active;

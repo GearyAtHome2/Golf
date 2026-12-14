@@ -246,8 +246,7 @@ public class RenderOrchestrator {
         } else {
             if (!config.difficulty.hasClubInfo()) gameFlow.setShowClubInfo(false);
             Terrain terrain = levelManager.getTerrain();
-            boolean cinematicHide = config.cinematicMode && ball != null
-                    && ball.getState() != Ball.State.STATIONARY;
+            boolean cinematicHide = config.cinematicMode && ball != null;
             if (terrain != null && !cinematicHide) {
                 hud.renderPlayingHUD(currentClub, ball, isPractice, currentLevelData, camera, terrain,
                         active, inputProcessor, gameFlow.isShowClubInfo(), shotController);
@@ -262,8 +261,7 @@ public class RenderOrchestrator {
 
         tutorialBridge.applyButtonBlock();
 
-        boolean cinematicHide = config.cinematicMode && ball != null
-                && ball.getState() != Ball.State.STATIONARY;
+        boolean cinematicHide = config.cinematicMode && ball != null;
         if (uiStage != null && cs != GameState.PAUSED) {
             uiStage.act(Gdx.graphics.getDeltaTime());
             if (!cinematicHide) uiStage.draw();
