@@ -38,8 +38,8 @@ public class ClubInfoManager {
             case WOOD_3  -> "335 yds";
             case WOOD_5  -> "310 yds";
             case IRON_2  -> "300 yds";
-            case HYBRID_3 -> "275 yds";
-            case IRON_3  -> "275 yds";
+            case HYBRID_3 -> "280 yds";
+            case IRON_3  -> "273 yds";
             case IRON_4  -> "251 yds";
             case IRON_5  -> "229 yds";
             case IRON_6  -> "208 yds";

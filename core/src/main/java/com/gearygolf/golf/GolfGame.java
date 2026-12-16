@@ -94,6 +94,12 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     private LevelData currentLevelData;
     private Club currentClub = Club.DRIVER;
     private boolean autoSwitchedToPutterThisHole = false;
+    private float maxHoldTime = 0f;
+    private final com.gearygolf.golf.gameManagers.CarryTestRunner carryTestRunner =
+        new com.gearygolf.golf.gameManagers.CarryTestRunner(new com.gearygolf.golf.gameManagers.CarryTestRunner.Host() {
+            @Override public void setClub(Club club) { currentClub = club; onClubChanged(); }
+            @Override public void requestShot() { shotController.setCarryTestShotPending(true); }
+        });
     private ParticleManager particleManager;
     private WindManager windManager;
     private com.gearygolf.golf.glamour.SoundManager soundManager;
@@ -822,12 +828,27 @@ public class GolfGame extends ApplicationAdapter implements MenuManager.MenuHand
     private void updateShotLogic(float delta, Terrain terrain) {
         if (hud.wasMinigameCanceled()) shotController.reset();
 
+        // Carry test: long-press MAX for 2s in PRACTICE_RANGE to fire all clubs sequentially.
+        if (levelLifecycle.getGameplayState() == GameState.PRACTICE_RANGE) {
+            if (inputProcessor.isActionPressed(GameInputProcessor.Action.MAX_POWER_SHOT)) {
+                maxHoldTime += delta;
+                if (maxHoldTime >= 2.0f && !carryTestRunner.isRunning()) {
+                    maxHoldTime = 0f;
+                    shotController.reset(); // cancel any in-progress charge/minigame
+                    carryTestRunner.start(ball);
+                }
+            } else {
+                maxHoldTime = 0f;
+            }
+            carryTestRunner.update(delta, ball);
+        }
+
         PhysicsProfiler.startSection("ShotControllerCharge");
         shotController.setSwingModeNew(config.swingModeNew);
         shotController.setGuidelineAvailable(config.difficulty.hasShotProjection());
         shotController.setPerfectShotEnabled(levelLifecycle.getGameplayState() == GameState.PRACTICE_RANGE);
         if (shotController.update(delta, ball, camera.direction, currentClub, hud, swingUI, terrain, inputProcessor)) {
-            ball.snapshotShotStart(); // trailer mode: capture initial state for replay
+            ball.snapshotShotStart(currentClub.name); // trailer mode: capture initial state for replay
             levelLifecycle.captureLastShot(ball, currentLevelData);
             if (GameState.PRACTICE_RANGE != levelLifecycle.getGameplayState()) {
                 hud.resetSpin();

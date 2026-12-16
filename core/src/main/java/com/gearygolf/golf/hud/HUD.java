@@ -56,6 +56,8 @@ public class HUD {
     private final MainMenuRenderer mainMenuRenderer = new MainMenuRenderer();
     private final TutorialHUDCoordinator tutorialCoordinator;
     private LeaderboardUI leaderboardUI;
+    private WhatsNewDialog whatsNewDialog;
+    private com.badlogic.gdx.scenes.scene2d.ui.Table whatsNewButton;
     private final HighscoreService highscoreService = new HighscoreService();
     private java.util.function.Consumer<GameSession.GameMode> leaderboardPlayDailyCallback;
     private final SpriteBatch batch;
@@ -166,6 +168,40 @@ public class HUD {
         updateLeaderboardLayout();
     }
 
+    private com.badlogic.gdx.scenes.scene2d.ui.Table buildWhatsNewButton(Stage stage) {
+        Skin sk = getSkin();
+        com.badlogic.gdx.scenes.scene2d.ui.Table btn = new com.badlogic.gdx.scenes.scene2d.ui.Table(sk);
+        btn.setBackground(UIUtils.createGoldBorderedPanel(new com.badlogic.gdx.graphics.Color(0.08f, 0.08f, 0.08f, 1f), 3));
+        btn.setTouchable(com.badlogic.gdx.scenes.scene2d.Touchable.enabled);
+
+        com.badlogic.gdx.scenes.scene2d.ui.Label lbl = new com.badlogic.gdx.scenes.scene2d.ui.Label("NEWS", sk, "default");
+        lbl.setFontScale(stage.getHeight() * 0.00085f);
+        lbl.setColor(com.badlogic.gdx.graphics.Color.GOLD);
+        btn.add(lbl).pad(stage.getHeight() * 0.012f, stage.getHeight() * 0.018f,
+                         stage.getHeight() * 0.012f, stage.getHeight() * 0.018f);
+
+        btn.addListener(new com.badlogic.gdx.scenes.scene2d.utils.ClickListener() {
+            @Override public void clicked(com.badlogic.gdx.scenes.scene2d.InputEvent event, float x, float y) {
+                if (whatsNewDialog != null) whatsNewDialog.dismiss(stage);
+                whatsNewDialog = new WhatsNewDialog(stage, getSkin());
+            }
+        });
+        btn.pack();
+        return btn;
+    }
+
+    private void positionWhatsNewButton(Stage stage) {
+        if (whatsNewButton == null) return;
+        float screenW    = stage.getWidth();
+        float screenH    = stage.getHeight();
+        float edgePad    = screenW * 0.012f;
+        float topPad     = screenH * 0.015f;
+        whatsNewButton.setPosition(
+            screenW - edgePad - whatsNewButton.getWidth(),
+            screenH - topPad  - whatsNewButton.getHeight()
+        );
+    }
+
     private void updateLeaderboardLayout() {
         if (leaderboardUI == null) return;
 
@@ -240,12 +276,25 @@ public class HUD {
             if (dailyCache != null && dailyCache.isFetched()) {
                 leaderboardUI.notifyCacheReady();
             }
+
+            // What's New bulletin button — top-right corner, always accessible
+            whatsNewButton = buildWhatsNewButton(startMenuStage);
+            startMenuStage.addActor(whatsNewButton);
+            positionWhatsNewButton(startMenuStage);
+
+            // Auto-show on first launch after an update
+            if (WhatsNewPrefs.shouldShow()) {
+                whatsNewDialog = new WhatsNewDialog(startMenuStage, getSkin());
+            }
         }
 
         if (startMenuStage != null) {
             if (Platform.isAndroid()) mobileHUD.syncStartMenu(menuManager, callback, sessions, dailyCache, soundManager);
             if (leaderboardUI != null) {
                 leaderboardUI.setVisible(menuManager.getCurrentMenuState() == MainMenuRenderer.MenuState.MAIN);
+            }
+            if (whatsNewButton != null) {
+                whatsNewButton.setVisible(menuManager.getCurrentMenuState() == MainMenuRenderer.MenuState.MAIN);
             }
             startMenuStage.act();
             batch.setBlendFunction(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);

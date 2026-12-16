@@ -40,7 +40,7 @@ public class Ball {
     private static final float FIXED_STEP = 1f / 240f;
     /** F-032: Speed-dependent spin decay multiplier. Lower = spin survives longer into flight.
      *  Revert to 0.00008f to restore original behaviour. */
-    private static final float SPIN_DECAY_SPEED_SENSITIVITY = 0.000045f;
+    private static final float SPIN_DECAY_SPEED_SENSITIVITY = 0.000065f;
     private static final float SPIN_SELF_DECAY_COEFF = 4.6e-7f; // aerodynamic braking on spin; magnitude-CUBED term — calibrated so neutral (~219 spin) decays same as before, stingers (~438) decay ~2× faster
     private static final float SPIN_BASE_DECAY = 0.03f;
     private static final float SPIN_LOG_INTERVAL = 0.1f;
@@ -86,6 +86,11 @@ public class Ball {
     private float timeElapsed = 0;
     private boolean isInitialFlight = false;
     private MinigameResult.Rating shotRating = MinigameResult.Rating.POOR;
+
+    /** Notified once on the ball's first landing (carry = horizontal distance from launch). */
+    public interface LandListener { void onFirstLand(float carryYards); }
+    private LandListener landListener = null;
+    public void setLandListener(LandListener l) { this.landListener = l; }
 
     // Spin diagnostic logging — enabled when in PRACTICE_RANGE
     private boolean spinLoggingEnabled = false;
@@ -436,6 +441,7 @@ public class Ball {
                         "LAND    t=%.2fs  carry=%.1f  landAngle=%.1f°  apexH=+%.1f  apexAt=%.0f%%carry  |spin|=%.1f (%.0f%% retained)",
                         flightTime, totalHDist, landingAngleDeg, flightApexHeight, apexFraction * 100f,
                         spin.len(), spinRetention * 100f));
+                if (isInitialFlight && landListener != null) landListener.onFirstLand(totalHDist);
             }
             if (spinLoggingEnabled) {
                 float hDist = Vector2.dst(position.x, position.z, spinLogLaunchPos.x, spinLogLaunchPos.z);
@@ -583,6 +589,13 @@ public class Ball {
             float rolloutRollDist  = Vector2.dst(position.x, position.z, rolloutLandPos.x, rolloutLandPos.z);
             Gdx.app.log("ROLLOUT", String.format("STOP    terrain=%-9s  total=%5.1f  roll=%4.1f",
                     type.name(), rolloutFinalDist, rolloutRollDist));
+            if (flightApexLogged) {
+                float carryDist = Vector2.dst(rolloutLandPos.x, rolloutLandPos.z, flightLaunchPos.x, flightLaunchPos.z);
+                float signedRoll = rolloutFinalDist - carryDist;
+                Gdx.app.log("TRAJ", String.format(
+                        "TOTAL   carry=%.1f  roll=%+.1f  total=%.1f",
+                        carryDist, signedRoll, rolloutFinalDist));
+            }
             Gdx.app.log("DET", String.format("L REST   s=%04d %-5s p=%08x,%08x,%08x (%.3f,%.3f,%.3f)",
                     physicsStepCount, type.name(),
                     Float.floatToRawIntBits(position.x), Float.floatToRawIntBits(position.y), Float.floatToRawIntBits(position.z),
@@ -705,7 +718,7 @@ public class Ball {
     }
 
     /** Call once after spin has been applied (i.e. after ShotController.executeShot completes). */
-    public void snapshotShotStart() {
+    public void snapshotShotStart(String clubName) {
         shotSnapPosition.set(position);
         shotSnapVelocity.set(velocity);
         shotSnapSpin.set(spin);
@@ -719,8 +732,8 @@ public class Ball {
                 : 0f;
         float launchHSpd = (float) Math.sqrt(velocity.x * velocity.x + velocity.z * velocity.z);
         Gdx.app.log("TRAJ", String.format(
-                "LAUNCH  spd=%.1f  hSpd=%.1f  vSpd=%+.1f  launchAngle=%.1f°  |spin|=%.1f",
-                launchSpd, launchHSpd, velocity.y, launchAngle, spin.len()));
+                "LAUNCH  [%s]  spd=%.1f  hSpd=%.1f  vSpd=%+.1f  launchAngle=%.1f°  |spin|=%.1f",
+                clubName, launchSpd, launchHSpd, velocity.y, launchAngle, spin.len()));
     }
 
     /** Reset to the snapshotted shot start and re-enter flight. No-op if no shot has been fired yet. */

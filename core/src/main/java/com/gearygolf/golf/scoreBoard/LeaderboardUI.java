@@ -34,6 +34,7 @@ public class LeaderboardUI extends Table {
     private float lastAppliedScale = 1.0f;
     private Stage boundStage;
     private ScorecardPopup currentPopup;
+    private PlayerInfoPopup currentPlayerInfoPopup;
 
     // Injected after construction — used for 1-hole par tab gating
     private DailySubmissionCache dailyCache;
@@ -570,6 +571,13 @@ public class LeaderboardUI extends Table {
             return;
         }
 
+        Drawable hoverBg = skin.has("white", Drawable.class)
+            ? skin.newDrawable("white", new Color(1f, 1f, 1f, 0.10f)) : null;
+        if (hoverBg instanceof BaseDrawable) {
+            ((BaseDrawable) hoverBg).setMinWidth(0);
+            ((BaseDrawable) hoverBg).setMinHeight(0);
+        }
+
         int rank = 1;
         for (HighscoreService.HighscoreEntry entry : entries) {
             final HighscoreService.HighscoreEntry e = entry;
@@ -586,6 +594,19 @@ public class LeaderboardUI extends Table {
                 makeLabel(String.valueOf(entry.score),           scale, rc),
                 makeLabel(formatElapsedTime(entry.elapsedTime),  scale, rc),
                 makeLabel(formatSubmittedTime(entry.date),       scale, rc));
+
+            final Drawable hBg = hoverBg;
+            row.addListener(new ClickListener() {
+                @Override public void clicked(InputEvent event, float x, float y) { showPlayerInfo(e); }
+            });
+            row.addListener(new InputListener() {
+                @Override public void enter(InputEvent event, float x, float y, int pointer, Actor from) {
+                    if (hBg != null) row.setBackground(hBg);
+                }
+                @Override public void exit(InputEvent event, float x, float y, int pointer, Actor to) {
+                    row.setBackground((Drawable) null);
+                }
+            });
 
             scoreTable.add(row).expandX().fillX().padBottom(4 * uiScale).row();
             rank++;
@@ -618,6 +639,12 @@ public class LeaderboardUI extends Table {
         if (boundStage == null) return;
         if (currentPopup != null) currentPopup.dismiss(boundStage);
         currentPopup = new ScorecardPopup(boundStage, skin, entry);
+    }
+
+    private void showPlayerInfo(HighscoreService.HighscoreEntry entry) {
+        if (boundStage == null) return;
+        if (currentPlayerInfoPopup != null) currentPlayerInfoPopup.dismiss(boundStage);
+        currentPlayerInfoPopup = new PlayerInfoPopup(boundStage, skin, entry, currentCourseType.isOneHole());
     }
 
 

@@ -47,12 +47,7 @@ public class PracticeRangeGenerator implements ITerrainGenerator {
         holePos.set(0, 0, (depth - 50f) - halfDepth + 2);
 
         signPositions.clear();
-        monoliths.clear(); // Clear existing buildings before adding new ones
-
-        // Move the building to 30 units directly in front of the tee box, 10 units up
-        // x = 0 (direct line), y = tee height + 10, z = tee position + 30
-        Monolith monolith = new Monolith(teePos.x, teePos.y + 10.0f, teePos.z + 150.0f, 10.0f, 10.0f, 10.0f, 45);
-        monoliths.add(monolith);
+        monoliths.clear();
 
         markerZPositions.clear();
 
@@ -78,8 +73,8 @@ public class PracticeRangeGenerator implements ITerrainGenerator {
                 // Priority 3: Radial Layout (Center-Out)
                 else {
                     if (distFromCenter < waterHalfWidth) {
-                        type = Terrain.TerrainType.SAND;
-                        h = -2.0f; // Central Water Zone
+                        type = Terrain.TerrainType.FAIRWAY;
+                        h = 0.0f; // Centre fairway strip (was underwater sand — caused inflated carry readings)
                     } else if (distFromCenter < stoneMaxDist) {
                         type = Terrain.TerrainType.STONE;
                     } else if (distFromCenter < greenMaxDist) {

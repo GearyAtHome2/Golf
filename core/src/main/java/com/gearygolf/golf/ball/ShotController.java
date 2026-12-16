@@ -77,6 +77,8 @@ public class ShotController {
     private ShotDifficulty currentDifficulty;
     private boolean swingModeNew = false;
     private boolean perfectShotEnabled = false;
+    private boolean carryTestShotPending = false;
+    public void setCarryTestShotPending(boolean v) { this.carryTestShotPending = v; }
     private Terrain.TerrainType lastTerrainType = Terrain.TerrainType.FAIRWAY;
     private Club shotStartClub = Club.DRIVER;
     /** Difficulty and contact parameters — updated once per shot via setDifficultyParams(). */
@@ -318,6 +320,27 @@ public class ShotController {
             return false;
         }
 
+        // Carry test: bypass charge/minigame and fire a perfect shot directly from IDLE.
+        if (carryTestShotPending && phase == ShotPhase.IDLE && ball.getState() == Ball.State.STATIONARY) {
+            carryTestShotPending = false;
+            MinigameResult best = new MinigameResult();
+            if      (club.baseDifficulty >= 1.6f) { best.rating = MinigameResult.Rating.PERFECTION; }
+            else if (club.baseDifficulty >= 1.3f) { best.rating = MinigameResult.Rating.SUPER;      }
+            else if (club.baseDifficulty >= 1.0f) { best.rating = MinigameResult.Rating.GREAT;      }
+            else                                  { best.rating = MinigameResult.Rating.GOOD;        }
+            best.powerMod = 1.0f; best.accuracy = 0f; best.loftMult = 1.0f; best.tempoSpinMult = 1.0f;
+            lockedSpin.set(swingModeNew ? 0f : hud.getSpinOffset().x,
+                           swingModeNew ? 0f : hud.getSpinOffset().y);
+            isSpinLocked = true;
+            lockedCamDir.set(camDir);
+            pendingResult = best; pendingClub = club; pendingPower = MAX_POWER;
+            phase = ShotPhase.PENDING_SHOT;
+            hud.incrementShots();
+            if (soundManager != null) soundManager.playBallStrike(clubSoundCategory(club), 1.0f);
+            shotLeadTimer = SHOT_SOUND_LEAD;
+            return false;
+        }
+
         if (!swingModeNew) {
             // ── Classic mode: hold-to-charge, release-to-lock, then minigame ──
             boolean holdingShot = input.isActionPressed(GameInputProcessor.Action.CHARGE_SHOT)
@@ -505,7 +528,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         // Long irons benefit strongly from attack angle (stinger effect, high loftFactor → high coeff).
         // Wedges also benefit — groove engagement on a downward strike — but this was near-zero before.
         // Linear loftFactor (not squared) so short irons benefit meaningfully from attack angle too.
-        float attackAngleCoeff = MathUtils.lerp(0.4f, 1.8f, loftFactor);
+        float attackAngleCoeff = MathUtils.lerp(0.3f, 1.0f, loftFactor);
 
         // Per-club optimal attack angle sweet spot. Rising to the peak gives maximum backspin
         // efficiency; pushing past it has diminishing returns (over-steep = loss of groove contact).
@@ -521,7 +544,7 @@ public void snapshotFinalSpin(Vector2 currentSpin) {
         }
         attackEfficiency = MathUtils.clamp(attackEfficiency, 0f, 1f);
 
-        float backspin = (power * finalPowerMult) * sForce * 9.4f *(1.0f + (attackQuadY * attackAngleCoeff * attackAngleDamping * attackEfficiency)) * quality * spinCurve * terrainSpinMult * club.spinMult * compressionFactor;
+        float backspin = (power * finalPowerMult) * sForce * 8.46f *(1.0f + (attackQuadY * attackAngleCoeff * attackAngleDamping * attackEfficiency)) * quality * spinCurve * terrainSpinMult * club.spinMult * compressionFactor;
         float sidespin = ((tempSpin.x * (power * finalPowerMult) * -10.0f * quality * spinCurve)
                         + (result.accuracy     * (power * finalPowerMult) * 8.0f * spinCurve)
                         + (result.ftSpinContrib * (power * finalPowerMult) * 5.0f * spinCurve))

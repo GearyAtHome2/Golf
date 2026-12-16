@@ -15,22 +15,22 @@ public enum Club {
     //   blow (driver, putter), negative = descending (irons). Sets the default spindicator Y
     //   position (old swing) and default ball placement (new swing). Based on TrackMan tour
     //   averages for normal swings (not stingers). Player can adjust ±9° via drag/dial.
-    DRIVER  ("Driver",         10.5f, 44.3f,  1.9f,  0.6f, 0.55f,  1.5f),  // ~360
-    WOOD_3  ("3 Wood",         15.0f, 38.3f,  1.7f,  0.4f, 0.63f, -1.0f),  // ~335
-    IRON_2  ("2 Iron",         14.5f, 33.9f,  1.9f,  0.1f, 1.00f, -2.5f),  // ~300 (anchor)
-    WOOD_5  ("5 Wood",         18.0f, 33.8f,  1.65f, 0.3f, 0.65f, -0.5f),  // ~310
-    IRON_3  ("3 Iron",         20.0f, 28.6f,  1.75f, 0.1f, 1.00f, -3.0f),  // ~275
-    HYBRID_3("3 Hybrid",       22.0f, 28.7f,  1.60f, 0.3f, 0.65f,  0.0f),  // ~275 (higher launch, neutral attack = hybrid sweep; lands steep, low run-out)
+    DRIVER  ("Driver",         10.5f, 46.7f,  1.9f,  0.6f, 0.55f,  1.5f),  // ~360
+    WOOD_3  ("3 Wood",         15.0f, 39.5f,  1.7f,  0.4f, 0.63f, -1.0f),  // ~335
+    IRON_2  ("2 Iron",         14.5f, 34.4f,  1.9f,  0.1f, 1.00f, -2.5f),  // ~300 (anchor)
+    WOOD_5  ("5 Wood",         18.0f, 34.8f,  1.65f, 0.3f, 0.65f, -0.5f),  // ~310
+    IRON_3  ("3 Iron",         20.0f, 28.5f,  1.75f, 0.1f, 1.00f, -3.0f),  // ~273
+    HYBRID_3("3 Hybrid",       22.0f, 30.1f,  1.60f, 0.3f, 0.60f,  0.0f),  // ~280 (higher launch, neutral attack = hybrid sweep; reduced spin = more run-out, harder to control landing)
     IRON_4  ("4 Iron",         24.0f, 25.4f,  1.6f,  0.0f, 1.00f, -3.5f),  // ~251
-    IRON_5  ("5 Iron",         27.0f, 23.0f,  1.4f,  0.0f, 1.00f, -4.0f),  // ~229
-    IRON_6  ("6 Iron",         31.0f, 20.8f,  1.3f,  0.0f, 1.00f, -4.0f),  // ~208
-    IRON_7  ("7 Iron",         35.0f, 19.0f,  1.2f,  0.0f, 1.00f, -4.3f),  // ~188
-    IRON_8  ("8 Iron",         39.0f, 17.5f,  1.1f,  0.0f, 1.00f, -4.5f),  // ~169
+    IRON_5  ("5 Iron",         27.0f, 23.1f,  1.4f,  0.0f, 1.00f, -4.0f),  // ~229
+    IRON_6  ("6 Iron",         31.0f, 20.9f,  1.3f,  0.0f, 1.00f, -4.0f),  // ~208
+    IRON_7  ("7 Iron",         35.0f, 19.1f,  1.2f,  0.0f, 1.00f, -4.3f),  // ~188
+    IRON_8  ("8 Iron",         39.0f, 17.7f,  1.1f,  0.0f, 1.00f, -4.5f),  // ~169
     IRON_9  ("9 Iron",         43.0f, 16.4f,  1.0f,  0.0f, 1.00f, -4.5f),  // ~151
-    PWEDGE  ("Pitching Wedge", 46.0f, 15.2f,  0.9f,  0.0f, 1.15f, -5.0f),  // ~135
-    GWEDGE  ("Gap Wedge",      50.0f, 14.6f,  0.85f, 0.0f, 1.20f, -5.0f),  // ~120
-    SWEDGE  ("Sand Wedge",     54.0f, 14.0f,  0.8f,  0.0f, 1.25f, -4.0f),  // ~106
-    LWEDGE  ("Lob Wedge",      58.0f, 13.6f,  0.9f,  0.0f, 1.30f, -5.0f),  // ~93
+    PWEDGE  ("Pitching Wedge", 46.0f, 15.4f,  0.9f,  0.0f, 1.28f, -5.0f),  // ~135
+    GWEDGE  ("Gap Wedge",      50.0f, 14.7f,  0.85f, 0.0f, 1.33f, -5.0f),  // ~120
+    SWEDGE  ("Sand Wedge",     54.0f, 14.2f,  0.8f,  0.0f, 1.39f, -4.0f),  // ~106
+    LWEDGE  ("Lob Wedge",      58.0f, 14.2f,  0.9f,  0.0f, 1.44f, -5.0f),  // ~93
     PUTTER  ("Putter",          0.0f,  4.5f,  0.4f,  0.0f, 1.00f,  0.0f);
 
     public final String name;
